@@ -236,7 +236,18 @@ export function AnalysisScreen(props: TabProps) {
                       </Typography>
                     </Stack>
                     {running && <LinearProgress aria-label="AI analysis running" sx={{ mb: 1.5 }} />}
-                    {run.status === 'failed' && <Alert severity="error">The analysis failed: {run.error}</Alert>}
+                    {run.status === 'failed' && (
+                      <Alert severity="error"
+                        action={can('requirement.analyze') && !req.is_locked ? (
+                          <Button color="inherit" size="small" disabled={action.busy}
+                            onClick={() => void action.run(() => endpoints.runAgent(req.id, 'requirement_analyst'), refresh)}>
+                            Retry analysis
+                          </Button>
+                        ) : undefined}>
+                        The analysis failed: {run.error}
+                      </Alert>
+                    )}
+                    {run.status === 'failed' && <ActionError error={action.error} />}
                     {run.summary && run.status === 'succeeded' && <Typography sx={{ fontSize: 17 }}>{run.summary}</Typography>}
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
                       Suggestions only: nothing here is confirmed until a person reviews it.

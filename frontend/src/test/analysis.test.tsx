@@ -120,4 +120,29 @@ describe('AI analysis screen', () => {
     expect(await screen.findByRole('progressbar', { name: 'AI analysis running' })).toBeInTheDocument();
     expect(screen.queryByRole('tablist', { name: 'Analysis findings' })).not.toBeInTheDocument();
   });
+
+  it('offers a retry when the analysis failed', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.analyze']);
+    const failed = {
+      ...(VIEW.run as NonNullable<AnalysisView['run']>), status: 'failed', summary: null,
+      error: 'The AI provider could not be reached', provider_kind: 'openai_compatible', model_id: 'gemini-2.5-flash',
+    };
+    vi.spyOn(endpoints, 'analysis').mockResolvedValue({ ...VIEW, run: failed, findings: [] });
+    const run = vi.spyOn(endpoints, 'runAgent').mockResolvedValue({ id: 'run2', status: 'queued' } as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=analysis');
+    expect(await screen.findByText(/The analysis failed: The AI provider could not be reached/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry analysis' }));
+    expect(run).toHaveBeenCalledWith('r1', 'requirement_analyst');
+  });
+
+  it('shows no retry to people who cannot run the analysis', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue([]);
+    vi.spyOn(endpoints, 'analysis').mockResolvedValue({
+      ...VIEW, findings: [], run: { ...(VIEW.run as NonNullable<AnalysisView['run']>), status: 'failed', summary: null, error: 'Model error' },
+    });
+    renderApp('/requirements/r1?tab=analysis');
+    expect(await screen.findByText(/The analysis failed: Model error/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry analysis' })).not.toBeInTheDocument();
+  });
 });

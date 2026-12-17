@@ -122,6 +122,15 @@ One screen per stage under `features/requirements/stages/` (`IntakeScreen`, `Sta
 - Not built: a "test connection" button (it would send a request to the provider; to be added with the first real provider).
 - Test setup: the async wait for UI tests was raised from 1 s to 3 s, because the full parallel run had become timing-sensitive.
 
+## Free-text intake (added 2026-12-17)
+
+- **Free text** is now the first intake method and is selected by default; **Form** is the second. Upload document, Import from Jira and Meeting notes stay disabled ("Later phase"). `?method=form` opens the form directly.
+- Screen (mock 03): a dummy-data warning, an optional title (left empty, the first sentence becomes the title, shortened to 80 characters), priority, a free-text description with a character count, and "Add more detail" chips (Who uses it, Approval rules, Limits, Why it matters, If something fails). Each chip adds a prompt line to the text.
+- **Description check:** shows who / what / why / rules as "Found" or "AI will ask", updated as you type.
+- **Requirement type is suggested, not asked for:** "Looks like: Payment / payroll workflow" with a **Change** link. The type is still needed, because it picks the template (mandatory sections, question bank, sign-off roles). The AI analysis then confirms it.
+- Both checks are fixed keyword rules in the browser (`features/requirements/freeTextRules.ts`). Nothing typed is sent to an AI provider until the person presses **Analyse with AI**, which creates the requirement (`intake_channel: free_text`) and starts the analysis, exactly as the form's submit does.
+- No backend or migration change: the API already accepted `free_text` and chose the template from the type.
+
 ## AI provider hardening (added 2026-12-17)
 
 Why: an administrator account that could edit a provider's address could otherwise point a stored key at another server, and one person alone could start sending requirement content outside the platform.
@@ -164,7 +173,7 @@ The local rules engine (no approved model) does not turn confirmed answers into 
 ## Checks (2026-12-17, after AI provider hardening)
 
 - Backend: pytest 157 passed; ruff check and format clean; mypy clean (116 files). Migration 0019 applied to the dev database; the second admin was seeded.
-- Frontend: tsc, eslint clean; vitest 51 passed (11 files), on two runs in a row; production build OK. The slow new-requirement test's limit was raised from 15 s to 30 s (it was timing out only under the parallel run).
+- Frontend: tsc, eslint clean; vitest 51 passed (11 files), on two runs in a row; production build OK. After free-text intake: 52 passed. The slow new-requirement test's limit was raised from 15 s to 30 s (it was timing out only under the parallel run).
 - Browser: `/admin/ai` loads against the restarted API with the approvals section, host column and routing note.
 
 ## Checks (2026-12-16)

@@ -40,6 +40,7 @@ describe('New requirement page', () => {
   });
 
   async function fill(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('radio', { name: 'Form' }));
     await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Corporate beneficiary management');
     await user.click(screen.getByRole('combobox', { name: /template/i }));
     await user.click(await screen.findByRole('option', { name: 'Payment / payroll workflow' }));
@@ -47,18 +48,50 @@ describe('New requirement page', () => {
     await user.type(screen.getByRole('textbox', { name: 'Description' }), 'Users create and manage beneficiaries.');
   }
 
-  it('is a page, not a dialog, with only the form intake method enabled', async () => {
+  it('is a page, not a dialog, with free text first and selected, and the form as the other option', async () => {
     vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.create']);
     renderApp('/requirements/new?project=p1');
 
     expect(await screen.findByRole('heading', { name: 'New requirement' })).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     const methods = screen.getByRole('radiogroup', { name: 'Intake method' });
-    expect(within(methods).getByRole('radio', { name: 'Form' })).toHaveAttribute('aria-checked', 'true');
-    for (const name of ['Free text', 'Upload document', 'Import from Jira', 'Meeting notes']) {
-      expect(within(methods).getByRole('radio', { name: `${name} (not enabled yet)` })).toBeDisabled();
+    const radios = within(methods).getAllByRole('radio');
+    expect(radios[0]).toHaveAccessibleName('Free text');
+    expect(radios[0]).toHaveAttribute('aria-checked', 'true');
+    expect(within(methods).getByRole('radio', { name: 'Form' })).toBeEnabled();
+    for (const name of ['Upload document', 'Import from Jira', 'Meeting notes']) {
+      expect(within(methods).getByRole('radio', { name: `${name} (later phase)` })).toBeDisabled();
     }
   });
+
+  it('free text: checks the description as you type, suggests the type and saves without a title', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.create']);
+    const create = vi.spyOn(endpoints, 'createRequirement').mockResolvedValue({ id: 'r-new' } as Requirement);
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ id: 'r-new', project_id: 'p1' } as Requirement);
+    const user = userEvent.setup();
+    renderApp('/requirements/new?project=p1');
+    const box = await screen.findByRole('textbox', { name: 'Describe the requirement in your own words' });
+    await user.type(box, 'Corporate users should be able to set up standing orders so supplier payments go out monthly.');
+
+    expect(screen.getByText('3 of 4 found')).toBeInTheDocument();
+    const check = screen.getByRole('list', { name: 'Description check' });
+    expect(within(check).getAllByText('Found')).toHaveLength(3);
+    expect(within(check).getByText('AI will ask')).toBeInTheDocument();
+    // The type is suggested, not asked for.
+    expect(screen.queryByRole('combobox', { name: 'Requirement type' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Suggested type')).toHaveTextContent('Looks like: Payment / payroll workflow');
+
+    await user.click(screen.getByRole('button', { name: '+ Approval rules' }));
+    expect(box).toHaveValue('Corporate users should be able to set up standing orders so supplier payments go out monthly.\nApproval rules: ');
+    await user.type(box, 'a checker approves above SAR 50,000');
+    expect(screen.getByText('4 of 4 found')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Save draft' }));
+    expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({
+      title: 'Corporate users should be able to set up standing orders so supplier payments…',
+      intake_channel: 'free_text', requirement_type: 'payment_workflow', template_id: 't-pay', priority: 'medium',
+    }));
+  }, 30000);
 
   it('updates the template checklist and saves a draft', async () => {
     vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.create']);

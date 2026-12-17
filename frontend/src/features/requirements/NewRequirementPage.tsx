@@ -23,15 +23,17 @@ import { humanize } from '../../shared/ui/format';
 import { useAction } from '../../shared/ui/useAction';
 import { RequireUser } from '../session/RequireUser';
 import { useSession } from '../session/useSession';
+import { FreeTextIntake } from './FreeTextIntake';
 
-/** Intake methods from the mock. Only the form is enabled in this release. */
+/** Intake methods from the mock. Free text (the default) and the form are enabled in this release. */
 const METHODS = [
+  { key: 'free_text', title: 'Free text', detail: 'Describe it; AI structures it', enabled: true },
   { key: 'form', title: 'Form', detail: 'Fill in fields guided by a template', enabled: true },
-  { key: 'free_text', title: 'Free text', detail: 'Describe it; AI structures it', enabled: false },
   { key: 'document', title: 'Upload document', detail: 'Extract from a BRD or spec', enabled: false },
   { key: 'jira', title: 'Import from Jira', detail: 'Pull existing epics or issues', enabled: false },
   { key: 'meeting', title: 'Meeting notes', detail: 'Paste a workshop summary', enabled: false },
 ] as const;
+type Method = 'free_text' | 'form';
 
 /** Matches the API's upload rules (documents module). */
 const ACCEPT = '.pdf,.docx,.txt,.md';
@@ -46,7 +48,7 @@ interface FormState {
   description: string;
 }
 
-function MethodCards() {
+function MethodCards({ method, onChange }: { method: Method; onChange: (m: Method) => void }) {
   return (
     <Box
       role="radiogroup"
@@ -54,7 +56,7 @@ function MethodCards() {
       sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(5, 1fr)' } }}
     >
       {METHODS.map((m) => {
-        const selected = m.key === 'form';
+        const selected = m.key === method;
         return (
           <Card
             key={m.key}
@@ -67,17 +69,18 @@ function MethodCards() {
           >
             <CardActionArea
               role="radio"
-              aria-label={m.enabled ? m.title : `${m.title} (not enabled yet)`}
+              aria-label={m.enabled ? m.title : `${m.title} (later phase)`}
               aria-checked={selected}
               aria-disabled={!m.enabled}
               disabled={!m.enabled}
+              onClick={() => { if (m.key === 'free_text' || m.key === 'form') onChange(m.key); }}
               sx={{ height: '100%', alignItems: 'flex-start' }}
             >
               <CardContent>
                 <Typography variant="h3" component="p">{m.title}</Typography>
                 <Typography variant="body2" color="text.secondary">{m.detail}</Typography>
                 {!m.enabled && (
-                  <Typography variant="caption" color="text.secondary">Not enabled yet</Typography>
+                  <Typography variant="caption" color="text.secondary">Later phase</Typography>
                 )}
               </CardContent>
             </CardActionArea>
@@ -150,6 +153,7 @@ function NewRequirementForm() {
     `${projectId}|${devUser}`,
   );
   const can = (p: string) => perms.data?.includes(p) ?? false;
+  const [method, setMethod] = useState<Method>(params.get('method') === 'form' ? 'form' : 'free_text');
   const [form, setForm] = useState<FormState>({
     title: '', template_id: '', priority: 'medium', target_release: '', business_objective: '', description: '',
   });
@@ -169,19 +173,23 @@ function NewRequirementForm() {
     setFiles([...files, ...picked.filter((f) => f.size <= MAX_BYTES)]);
   };
 
-  const create = (analyse: boolean) =>
+  const create = (analyse: boolean) => {
+    if (!template) return;
+    void submit({
+      title: form.title.trim(),
+      description: form.description.trim(),
+      requirement_type: template.requirement_type,
+      template_id: template.id,
+      intake_channel: 'form',
+      priority: form.priority,
+      target_release: form.target_release.trim() || null,
+      business_objective: form.business_objective.trim() || null,
+    }, files, analyse);
+  };
+
+  const submit = (payload: Record<string, unknown>, files: File[], analyse: boolean) =>
     action.run(async () => {
-      if (!template) return;
-      const req = await endpoints.createRequirement(projectId, {
-        title: form.title.trim(),
-        description: form.description.trim(),
-        requirement_type: template.requirement_type,
-        template_id: template.id,
-        intake_channel: 'form',
-        priority: form.priority,
-        target_release: form.target_release.trim() || null,
-        business_objective: form.business_objective.trim() || null,
-      });
+      const req = await endpoints.createRequirement(projectId, payload);
       // The requirement exists from here on; later steps send the user to the workspace on failure
       // so nothing is lost and they can retry there.
       for (const file of files) {
@@ -219,7 +227,32 @@ function NewRequirementForm() {
           Choose how to bring the requirement in. AI keeps a link from every extracted item back to its source.
         </Typography>
       </div>
-      <MethodCards />
+      <MethodCards method={method} onChange={setMethod} />
+      {method === 'free_text' ? (
+        <Loadable state={projects}>
+          {(page) => (
+            <FreeTextIntake
+              templates={active}
+              canCreate={!perms.data || can('requirement.create')}
+              needsProject={!projectId}
+              canAnalyse={can('requirement.analyze')}
+              busy={action.busy}
+              phase={phase}
+              error={<ActionError error={action.error} />}
+              projectPicker={page.items.length > 1 ? (
+                <TextField select fullWidth label="Project" value={chosenProject} onChange={(e) => setChosenProject(e.target.value)}>
+                  {page.items.map((p) => <MenuItem key={p.id} value={p.id}>{p.key} · {p.name}</MenuItem>)}
+                </TextField>
+              ) : undefined}
+              onCancel={() => void navigate(-1)}
+              onSubmit={(d, analyse) => void submit({
+                title: d.title, description: d.description, requirement_type: d.requirement_type, template_id: d.template.id,
+                intake_channel: 'free_text', priority: d.priority,
+              }, [], analyse)}
+            />
+          )}
+        </Loadable>
+      ) : (
       <Grid container spacing={3}>
         <Grid size={{ xs: 12, lg: 8 }}>
           <Card>
@@ -310,6 +343,7 @@ function NewRequirementForm() {
           </Stack>
         </Grid>
       </Grid>
+      )}
     </Stack>
   );
 }
