@@ -1,0 +1,33 @@
+# Database migration catalogue
+
+All schema changes are Alembic revisions in `services/platform-api/alembic/versions/`, run with
+the `sdlc_migrator` login. Each has a `downgrade()`; the test suite migrates base → head on every
+run and `test_models_match_migrations` fails on any model/migration drift.
+
+| Revision | Schema | Purpose | Doc |
+|---|---|---|---|
+| `0001_baseline` | `platform_meta` | Alembic history only | [1.4](phase-1.4-database.md) |
+| `0002_identity` | `identity` | users, project members | [2–3](stage-2-3-core-domain.md) |
+| `0003_audit` | `audit` | append-only hash-chained events | [2–3](stage-2-3-core-domain.md) |
+| `0004_projects` | `projects` | projects | [2–3](stage-2-3-core-domain.md) |
+| `0005_policies` | `policies` | versioned templates | [2–3](stage-2-3-core-domain.md) |
+| `0006_seed_templates` | `policies` | six reference templates | [2–3](stage-2-3-core-domain.md) |
+| `0007_requirements` | `requirements` | requirements, items, sources, findings, versions, trace links, quality | [2–3](stage-2-3-core-domain.md) |
+| `0008_notifications` | `notifications` | notifications | [2–3](stage-2-3-core-domain.md) |
+| `0009_stakeholders` | `stakeholders` | assignments, questions, answers, conflicts, decisions, comments | [2–3](stage-2-3-core-domain.md) |
+| `0010_ai_providers` | `ai_providers` | providers, models, routes, usage, budgets | [4–5](stage-4-5-ai-and-agents.md) |
+| `0011_agents` | `agents` | agent configs, runs, evaluations | [4–5](stage-4-5-ai-and-agents.md) |
+| `0012_seed_local_ai` | `ai_providers` | local heuristic provider and routes | [4–5](stage-4-5-ai-and-agents.md) |
+| `0013_documents` | `documents` | documents, blobs, statements | [6](stage-6-7-requirement-mvp.md) |
+| `0014_workflows` | `workflows` | transitions, reviews, handoffs | [6](stage-6-7-requirement-mvp.md) |
+| `0015_integrations` | `integrations` | Jira connections, external links, sync jobs | [6](stage-6-7-requirement-mvp.md) |
+| `0016_finding_title` | `requirements` | findings.title for the AI analysis screen | [6](stage-6-7-requirement-mvp.md) |
+| `0017_simplify_stakeholder_roles` | `policies` | templates v+1 with business-requirement-phase roles only | [8](stage-8-business-requirement-screens.md) |
+| `0018_review_rounds` | `workflows` | reviews.kind (review / signoff), reviews.checklist | [8](stage-8-business-requirement-screens.md) |
+| `0019_ai_change_requests` | `ai_providers` | change_requests (four-eyes approval of risky AI settings) | [8](stage-8-business-requirement-screens.md) |
+
+Apply: `uv run alembic upgrade head` (dev DB) — the test DB is migrated by the test fixture.
+New module: `uv run python scripts/new_module_migration.py <NNNN> <slug> <schema>`.
+Note: `0002_identity` was edited in place during development (email index fix) — acceptable
+only because no shared environment had run it; after the first shared deployment, fixes must be
+new revisions.

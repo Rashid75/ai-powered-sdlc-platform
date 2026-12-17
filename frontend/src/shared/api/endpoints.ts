@@ -1,0 +1,191 @@
+import { api } from './client';
+import type {
+  AgentInfo,
+  AIChangeRequest,
+  AIModel,
+  AIProvider,
+  AIRoute,
+  AIUsage,
+  AgentRun,
+  AnalysisView,
+  Assignment,
+  Comment,
+  Conflict,
+  Decision,
+  Handoff,
+  AuthConfig,
+  Dashboard,
+  DirectoryUser,
+  DocumentInfo,
+  Finding,
+  Gate,
+  Item,
+  Me,
+  Member,
+  Notification,
+  Page,
+  Project,
+  QualityReport,
+  Question,
+  Requirement,
+  RequirementList,
+  Review,
+  StakeholderOverview,
+  Statement,
+  SyncJob,
+  Task,
+  Template,
+  TraceRow,
+  Transition,
+  Version,
+} from './types';
+
+/** Typed calls to the platform API. Authorisation is always decided by the backend. */
+const get = async <T>(url: string, params?: Record<string, unknown>) =>
+  (await api.get<T>(url, { params })).data;
+const post = async <T>(url: string, body?: unknown) => (await api.post<T>(url, body ?? {})).data;
+const put = async <T>(url: string, body: unknown) => (await api.put<T>(url, body)).data;
+const patch = async <T>(url: string, body: unknown) => (await api.patch<T>(url, body)).data;
+
+const r = (id: string) => `/requirements/${id}`;
+
+export const endpoints = {
+  authConfig: () => get<AuthConfig>('/auth/config'),
+  me: () => get<Me>('/me'),
+  dashboard: () => get<Dashboard>('/dashboard'),
+  tasks: () => get<{ total: number; items: Task[] }>('/me/tasks'),
+  notifications: () =>
+    get<Page<Notification> & { unread: number }>('/me/notifications', { limit: 20 }),
+  readNotification: (id: string) => post(`/me/notifications/${id}/read`),
+  readAllNotifications: () => post('/me/notifications/read-all'),
+
+  projects: () => get<Page<Project>>('/projects', { limit: 200 }),
+  project: (id: string) => get<Project>(`/projects/${id}`),
+  createProject: (body: { key: string; name: string; description?: string; data_classification: string }) =>
+    post<Project>('/projects', body),
+  /** The caller's effective permissions in one project (global roles plus project roles). */
+  projectPermissions: (projectId: string) => get<string[]>(`/me/projects/${projectId}/permissions`),
+  members: (projectId: string) => get<Member[]>(`/projects/${projectId}/members`),
+  /** Add a person to a project, or change their project roles (needs project.manage). */
+  saveMember: (projectId: string, userId: string, projectRoles: string[]) =>
+    put<Member[]>(`/projects/${projectId}/members`, { user_id: userId, project_roles: projectRoles }),
+  removeMember: async (projectId: string, userId: string) =>
+    (await api.delete<Member[]>(`/projects/${projectId}/members/${userId}`)).data,
+  // AI administration (needs ai.configure; every change is audited by the API).
+  aiProviders: () => get<AIProvider[]>('/admin/ai/providers'),
+  createAiProvider: (body: Record<string, unknown>) => post<AIProvider>('/admin/ai/providers', body),
+  /** Switching an external provider on returns a change request for a second administrator. */
+  updateAiProvider: (id: string, body: Record<string, unknown>) =>
+    patch<AIProvider | AIChangeRequest>(`/admin/ai/providers/${id}`, body),
+  aiModels: () => get<AIModel[]>('/admin/ai/models'),
+  createAiModel: (body: Record<string, unknown>) => post<AIModel>('/admin/ai/models', body),
+  updateAiModel: (id: string, body: Record<string, unknown>) => patch<AIModel | AIChangeRequest>(`/admin/ai/models/${id}`, body),
+  aiRoutes: () => get<AIRoute[]>('/admin/ai/routes'),
+  setAiRoute: (task: string, modelPk: string) =>
+    put<AIRoute | AIChangeRequest>(`/admin/ai/routes/${task}`, { model_pk: modelPk, is_enabled: true }),
+  aiChanges: () => get<AIChangeRequest[]>('/admin/ai/changes'),
+  approveAiChange: (id: string, note?: string) => post<AIChangeRequest>(`/admin/ai/changes/${id}/approve`, { note: note || undefined }),
+  rejectAiChange: (id: string, note: string) => post<AIChangeRequest>(`/admin/ai/changes/${id}/reject`, { note }),
+  cancelAiChange: (id: string) => post<AIChangeRequest>(`/admin/ai/changes/${id}/cancel`),
+  aiUsage: () => get<AIUsage>('/admin/ai/usage'),
+  setAiBudget: (monthlyTokenLimit: number) => put('/admin/ai/budgets', { monthly_token_limit: monthlyTokenLimit }),
+  /** Active people who can be added to a project (name, email, job title only). */
+  directory: (q?: string) => get<Page<DirectoryUser>>('/users/directory', { q: q || undefined, limit: 200 }),
+  requirements: (projectId: string, params: Record<string, unknown>) =>
+    get<RequirementList>(`/projects/${projectId}/requirements`, params),
+  createRequirement: (projectId: string, body: Record<string, unknown>) =>
+    post<Requirement>(`/projects/${projectId}/requirements`, body),
+  templates: () => get<Template[]>('/templates'),
+
+  requirement: (id: string) => get<Requirement>(r(id)),
+  updateRequirement: (id: string, body: Record<string, unknown>) => patch<Requirement>(r(id), body),
+  items: (id: string) => get<Item[]>(`${r(id)}/items`),
+  createItem: (id: string, body: Record<string, unknown>) => post<Item>(`${r(id)}/items`, body),
+  confirmItems: (id: string, itemIds: string[], note?: string) =>
+    post(`${r(id)}/items/confirm`, { item_ids: itemIds, note }),
+  rejectItems: (id: string, itemIds: string[], reason: string) =>
+    post(`${r(id)}/items/reject`, { item_ids: itemIds, reason }),
+  findings: (id: string) => get<Finding[]>(`${r(id)}/findings`),
+  updateFinding: (id: string, findingId: string, body: Record<string, unknown>) =>
+    patch(`${r(id)}/findings/${findingId}`, body),
+
+  stakeholders: (id: string) => get<StakeholderOverview>(`${r(id)}/stakeholders`),
+  applySuggestions: (id: string) => post<Assignment[]>(`${r(id)}/stakeholders/suggestions/apply`),
+  assign: (id: string, body: { user_id: string; role: string; reason?: string }) =>
+    post<Assignment>(`${r(id)}/stakeholders`, body),
+  removeAssignment: (id: string, assignmentId: string) =>
+    api.delete(`${r(id)}/stakeholders/${assignmentId}`),
+  /** Keep mandatory + ticked stakeholders, give each draft question an owner and send them. */
+  sendPlan: (id: string, includeIds: string[]) =>
+    post<{ sent: number; recipients: number; unassigned: string[] }>(
+      `${r(id)}/stakeholders/send-questions`, { include_ids: includeIds }),
+  /** In-app reminders (email and Teams come later); escalate notifies the owner and PMs. */
+  remind: (id: string, questionIds: string[], escalate = false) =>
+    post<{ notified: number }>(`${r(id)}/questions/remind`, { question_ids: questionIds, escalate }),
+
+  questions: (id: string) => get<Question[]>(`${r(id)}/questions`),
+  createQuestion: (id: string, body: Record<string, unknown>) => post<Question>(`${r(id)}/questions`, body),
+  questionsFromTemplate: (id: string) => post<Question[]>(`${r(id)}/questions/from-template`),
+  updateQuestion: (id: string, qid: string, body: Record<string, unknown>) =>
+    patch<Question>(`${r(id)}/questions/${qid}`, body),
+  sendQuestions: (id: string, ids: string[]) => post(`${r(id)}/questions/send`, { question_ids: ids }),
+  answer: (id: string, qid: string, body: string, selectedOption?: string) =>
+    post(`${r(id)}/questions/${qid}/answers`, { body, selected_option: selectedOption || undefined }),
+  reopenQuestion: (id: string, qid: string) => post(`${r(id)}/questions/${qid}/reopen`),
+  conflicts: (id: string) => get<Conflict[]>(`${r(id)}/conflicts`),
+  createConflict: (id: string, body: Record<string, unknown>) => post<Conflict>(`${r(id)}/conflicts`, body),
+  decisions: (id: string) => get<Decision[]>(`${r(id)}/decisions`),
+  recordDecision: (id: string, body: Record<string, unknown>) => post<Decision>(`${r(id)}/decisions`, body),
+  comments: (id: string, entityType: string, entityId: string) =>
+    get<Comment[]>(`${r(id)}/comments`, { entity_type: entityType, entity_id: entityId }),
+  addComment: (id: string, body: Record<string, unknown>) => post<Comment>(`${r(id)}/comments`, body),
+  confirmAnswer: (id: string, qid: string, answerId: string) =>
+    post(`${r(id)}/questions/${qid}/confirm`, { answer_id: answerId }),
+
+  agents: () => get<AgentInfo[]>('/agents'),
+  runAgent: (id: string, agentKey: string) => post<AgentRun>(`${r(id)}/agent-runs`, { agent_key: agentKey }),
+  agentRuns: (id: string) => get<AgentRun[]>(`${r(id)}/agent-runs`),
+  agentRun: (runId: string) => get<AgentRun>(`/agent-runs/${runId}`),
+  analysis: (id: string) => get<AnalysisView>(`${r(id)}/analysis`),
+  askAboutFinding: (id: string, findingId: string) => post<Question>(`${r(id)}/findings/${findingId}/ask`),
+  rateRun: (runId: string, rating: number) => post(`/agent-runs/${runId}/evaluations`, { rating }),
+
+  documents: (id: string) => get<DocumentInfo[]>(`${r(id)}/documents`),
+  uploadDocument: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return post<DocumentInfo>(`${r(id)}/documents`, form);
+  },
+  statements: (docId: string) => get<Statement[]>(`/documents/${docId}/statements`),
+  acceptStatements: (docId: string, ids: string[]) =>
+    post<{ accepted: number }>(`/documents/${docId}/statements/accept`, { statement_ids: ids }),
+  rejectStatements: (docId: string, ids: string[]) =>
+    post<{ rejected: number }>(`/documents/${docId}/statements/reject`, { statement_ids: ids }),
+
+  quality: (id: string) => get<QualityReport[]>(`${r(id)}/quality`),
+  versions: (id: string) => get<Version[]>(`${r(id)}/versions`),
+  startChange: (id: string, reason: string) => post(`${r(id)}/changes`, { reason }),
+  exportMarkdown: async (id: string) =>
+    (await api.get<string>(`${r(id)}/export`, { params: { format: 'markdown' }, responseType: 'text' })).data,
+  traceability: (id: string) => get<TraceRow[]>(`${r(id)}/traceability`),
+  addTraceLink: (id: string, body: Record<string, unknown>) => post(`${r(id)}/trace-links`, body),
+
+  gate: (id: string) => get<Gate>(`${r(id)}/gate`),
+  move: (id: string, toStage: string, reason: string) =>
+    post<{ stage: string; status: string }>(`${r(id)}/transitions`, { to_stage: toStage, reason }),
+  transitions: (id: string) => get<Transition[]>(`${r(id)}/transitions`),
+  submit: (id: string, note?: string) => post<Review[]>(`${r(id)}/submit`, { note }),
+  reviews: (id: string) => get<Review[]>(`${r(id)}/reviews`),
+  sendForReview: (id: string, note?: string) => post<Review[]>(`${r(id)}/send-for-review`, { note }),
+  decide: (id: string, reviewId: string, decision: string, comment?: string, checklist?: string[]) =>
+    post<Review>(`${r(id)}/reviews/${reviewId}/decision`, { decision, comment, checklist }),
+  reportMissing: (id: string, reviewId: string, body: Record<string, unknown>) =>
+    post<Review>(`${r(id)}/reviews/${reviewId}/missing`, body),
+  handoff: (id: string, notes?: string) => post(`${r(id)}/handoff`, { notes }),
+  handoffs: (id: string) => get<Handoff[]>(`${r(id)}/handoffs`),
+
+  jiraSync: (id: string) => post<SyncJob>(`${r(id)}/jira-sync`),
+  jiraJobs: (id: string) => get<SyncJob[]>(`${r(id)}/jira-sync`),
+  saveJira: (projectId: string, body: Record<string, unknown>) =>
+    put(`/projects/${projectId}/integrations/jira`, body),
+};

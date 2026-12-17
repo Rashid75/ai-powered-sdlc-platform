@@ -1,0 +1,123 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { endpoints } from '../shared/api/endpoints';
+import type { AnalysisView, Me, Requirement } from '../shared/api/types';
+import { renderApp } from './renderApp';
+
+vi.mock('../shared/api/system', () => ({
+  getReady: () => Promise.resolve({ status: 'ok', checks: { database: 'ok' } }),
+  getMeta: () =>
+    Promise.resolve({ service: 'platform-api', version: '0.1.0', environment: 'local', api_version: 'v1' }),
+}));
+
+const ME: Me = {
+  user: { id: 'u-ba', email: 'ba@example.test', display_name: 'Bilal Analyst', job_title: null, global_roles: [] },
+  permissions: [], memberships: [], mfa_verified: false, auth_method: 'dev',
+};
+
+const REQ = {
+  id: 'r1', project_id: 'p1', key: 'REQ-014', title: 'Corporate beneficiary management', description: 'x',
+  business_objective: null, requirement_type: 'payment_workflow', template_id: 't1', stage: 'ai_analysis',
+  status: 'draft', priority: 'high', owner_id: 'u-po', owner_name: 'Ayesha Malik', current_version_label: '0.1',
+  is_locked: false, completeness: 10, updated_at: '2026-12-16T00:00:00Z',
+} as Requirement;
+
+const finding = (id: string, kind: string, severity: string, title: string, question_key: string | null = null) => ({
+  id, kind, severity, title, text: `${title} explained`, question_id: question_key ? `q-${id}` : null, question_key,
+});
+
+const VIEW: AnalysisView = {
+  run: {
+    id: 'run1', status: 'succeeded', summary: 'Corporate users need to manage beneficiaries. The submission does not yet define roles.',
+    error: null, provider_kind: 'local_heuristic', model_id: 'heuristic-v1', prompt_version: 'analyst-v2',
+    created_at: new Date().toISOString(), finished_at: new Date().toISOString(), sources: 3,
+  },
+  profile: {
+    type: 'Payment / payroll workflow', impact: 'high', impact_reason: 'money movement',
+    systems: ['Core banking API', 'Notifications'], similar: [{ id: 'r9', key: 'REQ-009', title: 'Payee check' }],
+  },
+  findings: [
+    finding('f1', 'gap', 'high', 'User roles not defined', 'Q-01'),
+    finding('f2', 'risk', 'high', 'Regulated money movement'),
+    finding('f3', 'ambiguity', 'medium', "'Fast' is not measurable"),
+    finding('f4', 'assumption', 'medium', 'No figures given'),
+    finding('f5', 'scope_question', 'low', 'Channels are not stated'),
+  ],
+  questions: { drafts: 12, mandatory: 7, optional: 5, sections: ['User roles', 'Approval / maker-checker'] },
+};
+
+describe('AI analysis screen', () => {
+  beforeEach(() => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'ba@example.test');
+    vi.mocked(endpoints.authConfig).mockResolvedValue({ mode: 'local', dev_users: [] });
+    vi.mocked(endpoints.me).mockResolvedValue(ME);
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue(REQ);
+  });
+
+  it('shows the summary, four finding groups, profile and next step', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit', 'stakeholder.manage']);
+    vi.spyOn(endpoints, 'analysis').mockResolvedValue(VIEW);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=analysis');
+
+    expect(await screen.findByText(/does not yet define roles/)).toBeInTheDocument();
+    expect(screen.getByText('Requirement Analyst · Local rules')).toBeInTheDocument();
+    expect(screen.getByText(/on 3 sources/)).toBeInTheDocument();
+    expect(screen.getByText('AI analysis complete')).toBeInTheDocument();
+    // No nested workspace tabs on this screen; the stepper uses the mock's stage names.
+    expect(screen.queryByRole('tab', { name: 'Documents' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Elicitation' })).toBeInTheDocument();
+
+    const groups = screen.getByRole('tablist', { name: 'Analysis findings' });
+    expect(within(groups).getByRole('tab', { name: 'Gaps · 2' })).toHaveAttribute('aria-selected', 'true');
+    for (const name of ['Ambiguities · 1', 'Assumptions · 1', 'Scope questions · 1']) {
+      expect(within(groups).getByRole('tab', { name })).toBeInTheDocument();
+    }
+    expect(screen.getByText('User roles not defined')).toBeInTheDocument();
+    expect(screen.getByText(/Question Q-01 drafted/)).toBeInTheDocument();
+    // The gap that already has a question offers no second "Ask stakeholder".
+    expect(screen.getAllByRole('button', { name: 'Ask stakeholder' })).toHaveLength(1);
+
+    expect(screen.getByText('Core banking API, Notifications')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'REQ-009 Payee check' })).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(screen.getByText(/7 mandatory, 5 optional/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next: assign stakeholders' })).toBeEnabled();
+
+    await user.click(within(groups).getByRole('tab', { name: 'Ambiguities · 1' }));
+    expect(screen.getByText("'Fast' is not measurable")).toBeInTheDocument();
+  });
+
+  it('asks a stakeholder about a finding and dismisses another', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit', 'stakeholder.manage']);
+    vi.spyOn(endpoints, 'analysis').mockResolvedValue(VIEW);
+    const ask = vi.spyOn(endpoints, 'askAboutFinding').mockResolvedValue({} as never);
+    const update = vi.spyOn(endpoints, 'updateFinding').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=analysis');
+
+    await user.click(await screen.findByRole('button', { name: 'Ask stakeholder' }));
+    expect(ask).toHaveBeenCalledWith('r1', 'f2');
+    await user.click(screen.getAllByRole('button', { name: 'Dismiss' })[0] as HTMLElement);
+    expect(update).toHaveBeenCalledWith('r1', 'f1', expect.objectContaining({ status: 'dismissed' }));
+  });
+
+  it('hides actions from people without the permissions', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue([]);
+    vi.spyOn(endpoints, 'analysis').mockResolvedValue(VIEW);
+    renderApp('/requirements/r1?tab=analysis');
+    expect(await screen.findByText('User roles not defined')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ask stakeholder' })).not.toBeInTheDocument();
+  });
+
+  it('shows progress while the analysis is still running', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue([]);
+    vi.spyOn(endpoints, 'analysis').mockResolvedValue({ ...VIEW, run: { ...(VIEW.run as NonNullable<AnalysisView['run']>), status: 'running', finished_at: null } });
+    renderApp('/requirements/r1?tab=analysis');
+    expect(await screen.findByRole('progressbar', { name: 'AI analysis running' })).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: 'Analysis findings' })).not.toBeInTheDocument();
+  });
+});

@@ -1,0 +1,121 @@
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Any
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+
+class AgentInfo(BaseModel):
+    key: str
+    name: str
+    description: str
+    task: str
+    prompt_version: str
+    context_tools: list[str]
+    authority_flag: str | None
+    is_enabled: bool
+
+
+class RunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    agent_key: str
+
+
+class RunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    agent_key: str
+    requirement_id: UUID
+    status: str
+    prompt_version: str
+    context_tools: list[str]
+    provider_kind: str | None
+    provider_name: str | None
+    model_id: str | None
+    summary: str | None
+    error: str | None
+    input_tokens: int
+    output_tokens: int
+    cost_usd: Decimal
+    created_at: datetime
+    created_by: UUID
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class RunDetailOut(RunOut):
+    output: dict[str, Any] | None
+    input_hash: str | None
+
+
+class AgentToggle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    is_enabled: bool
+    notes: Annotated[str, StringConstraints(max_length=1000)] | None = None
+
+
+class EvaluationIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rating: int = Field(ge=1, le=5)
+    comment: Annotated[str, StringConstraints(max_length=2000)] | None = None
+
+
+# ---------------------------------------------------------------- AI analysis screen
+
+
+class AnalysisRun(BaseModel):
+    id: UUID
+    status: str
+    summary: str | None
+    error: str | None
+    provider_kind: str | None
+    model_id: str | None
+    prompt_version: str
+    created_at: datetime
+    finished_at: datetime | None
+    sources: int
+
+
+class SimilarRequirement(BaseModel):
+    id: UUID
+    key: str
+    title: str
+
+
+class AnalysisProfile(BaseModel):
+    type: str
+    impact: str | None
+    impact_reason: str | None
+    systems: list[str]
+    similar: list[SimilarRequirement]
+
+
+class AnalysisFinding(BaseModel):
+    id: UUID
+    kind: str
+    title: str | None
+    text: str
+    severity: str
+    question_id: UUID | None
+    question_key: str | None
+
+
+class AnalysisQuestions(BaseModel):
+    drafts: int
+    mandatory: int
+    optional: int
+    sections: list[str]
+
+
+class AnalysisView(BaseModel):
+    """Everything the AI analysis stage screen shows, assembled from the latest analyst run."""
+
+    run: AnalysisRun | None
+    profile: AnalysisProfile
+    findings: list[AnalysisFinding]
+    questions: AnalysisQuestions

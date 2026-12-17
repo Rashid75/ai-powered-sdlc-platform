@@ -1,0 +1,261 @@
+import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import Card from '@mui/material/Card';
+import CardContent from '@mui/material/CardContent';
+import Chip from '@mui/material/Chip';
+import Divider from '@mui/material/Divider';
+import Grid from '@mui/material/Grid';
+import LinearProgress from '@mui/material/LinearProgress';
+import Stack from '@mui/material/Stack';
+import Tab from '@mui/material/Tab';
+import Tabs from '@mui/material/Tabs';
+import Typography from '@mui/material/Typography';
+import { useEffect, useRef, useState } from 'react';
+import { Link as RouterLink, useNavigate } from 'react-router';
+
+import { endpoints } from '../../shared/api/endpoints';
+import type { AnalysisView } from '../../shared/api/types';
+import { useApi } from '../../shared/api/useApi';
+import { ActionError, Empty, Loadable } from '../../shared/ui/common';
+import { useAction } from '../../shared/ui/useAction';
+import { advanceTo, type TabProps } from './shared';
+
+type Finding = AnalysisView['findings'][number];
+
+/** The four groups on the screen. Risks sit with gaps: both need an answer before approval. */
+const GROUPS = [
+  ['gaps', 'Gaps', ['gap', 'risk']],
+  ['ambiguities', 'Ambiguities', ['ambiguity']],
+  ['assumptions', 'Assumptions', ['assumption']],
+  ['scope', 'Scope questions', ['scope_question']],
+] as const;
+
+const SEVERITY_COLOR = { high: 'error', medium: 'warning', low: 'default' } as const;
+
+function ranAgo(iso: string, now = Date.now()): string {
+  const minutes = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+function FindingRow({ finding, req, can, onChanged }: { finding: Finding } & TabProps) {
+  const action = useAction();
+  const open = !req.is_locked;
+  return (
+    <Box sx={{ py: 2, px: 2.5 }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 2, alignItems: { md: 'flex-start' } }}>
+        <Chip
+          size="small"
+          label={finding.kind === 'risk' ? `Risk · ${finding.severity}` : finding.severity}
+          color={SEVERITY_COLOR[finding.severity as keyof typeof SEVERITY_COLOR] ?? 'default'}
+          variant="outlined"
+          sx={{ textTransform: 'capitalize', minWidth: 72 }}
+        />
+        <Box sx={{ flexGrow: 1 }}>
+          <Typography sx={{ fontWeight: 600 }}>{finding.title ?? finding.text}</Typography>
+          {finding.title && <Typography variant="body2" color="text.secondary">{finding.text}</Typography>}
+          {finding.question_key && (
+            <Typography variant="caption" color="text.secondary">
+              Question {finding.question_key} drafted · <RouterLink to="?tab=stakeholders">assign and send on Stakeholders</RouterLink>
+            </Typography>
+          )}
+        </Box>
+        {open && (
+          <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+            {can('requirement.edit') && (
+              <Button variant="outlined" color="inherit" size="small" disabled={action.busy}
+                onClick={() => void action.run(
+                  () => endpoints.updateFinding(req.id, finding.id, { status: 'dismissed', resolution_note: 'Dismissed on the AI analysis screen' }),
+                  onChanged,
+                )}>
+                Dismiss
+              </Button>
+            )}
+            {can('stakeholder.manage') && !finding.question_key && (
+              <Button variant="outlined" color="inherit" size="small" disabled={action.busy}
+                onClick={() => void action.run(() => endpoints.askAboutFinding(req.id, finding.id), onChanged)}>
+                Ask stakeholder
+              </Button>
+            )}
+          </Stack>
+        )}
+      </Stack>
+      <ActionError error={action.error} />
+    </Box>
+  );
+}
+
+function Findings({ view, ...props }: { view: AnalysisView } & TabProps) {
+  const [group, setGroup] = useState<string>('gaps');
+  const counts = Object.fromEntries(
+    GROUPS.map(([key, , kinds]) => [key, view.findings.filter((f) => (kinds as readonly string[]).includes(f.kind))]),
+  );
+  const shown = counts[group] ?? [];
+  return (
+    <Card>
+      <Tabs value={group} onChange={(_, v: string) => setGroup(v)} variant="scrollable" sx={{ px: 1.5, pt: 1 }}
+        aria-label="Analysis findings">
+        {GROUPS.map(([key, label]) => (
+          <Tab key={key} value={key} label={`${label} · ${counts[key]?.length ?? 0}`} sx={{ textTransform: 'none' }} />
+        ))}
+      </Tabs>
+      <Divider />
+      {shown.length === 0
+        ? <Box sx={{ p: 2.5 }}><Empty>Nothing open in this group.</Empty></Box>
+        : shown.map((f, i) => (
+          <Box key={f.id}>
+            {i > 0 && <Divider />}
+            <FindingRow finding={f} {...props} />
+          </Box>
+        ))}
+    </Card>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 2, py: 0.75, alignItems: 'center' }}>
+      <Typography color="text.secondary">{label}</Typography>
+      <Box sx={{ textAlign: 'right', fontWeight: 600 }}>{children}</Box>
+    </Stack>
+  );
+}
+
+function Profile({ view }: { view: AnalysisView }) {
+  const p = view.profile;
+  return (
+    <Card>
+      <CardContent>
+        <Typography variant="h3" component="h2" gutterBottom>Detected profile</Typography>
+        <Row label="Type">{p.type}</Row>
+        <Row label="Impact">
+          {p.impact
+            ? <Chip size="small" color={p.impact === 'high' ? 'error' : p.impact === 'medium' ? 'warning' : 'default'}
+                variant="outlined" label={`${p.impact[0]?.toUpperCase()}${p.impact.slice(1)}${p.impact_reason ? ` · ${p.impact_reason}` : ''}`} />
+            : '—'}
+        </Row>
+        <Row label="Systems">{p.systems.length ? p.systems.join(', ') : 'None detected'}</Row>
+        <Row label="Similar past">
+          {p.similar[0]
+            ? <RouterLink to={`/requirements/${p.similar[0].id}`}>{p.similar[0].key} {p.similar[0].title}</RouterLink>
+            : 'None found'}
+        </Row>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DraftQuestions({ view, req, can }: { view: AnalysisView } & TabProps) {
+  const q = view.questions;
+  const navigate = useNavigate();
+  const action = useAction();
+  // Moving on records the stage transition (audited) when the requirement is still behind it.
+  const next = () =>
+    void action.run(
+      () => (can('requirement.edit') && !req.is_locked
+        ? advanceTo(req, 'stakeholders', 'AI analysis reviewed', endpoints.move)
+        : Promise.resolve()),
+      () => navigate('?tab=stakeholders'),
+    );
+  return (
+    <Card>
+      <CardContent>
+        <Typography variant="h3" component="h2">Draft questions ready</Typography>
+        <Typography sx={{ fontSize: 40, fontWeight: 700, lineHeight: 1.3, my: 1 }}>{q.drafts}</Typography>
+        <Typography color="text.secondary" sx={{ mb: 2 }}>
+          {q.mandatory} mandatory, {q.optional} optional
+          {q.sections.length > 0 && <>, grouped into {q.sections.map((s) => s.toLowerCase()).join(', ')}</>}.
+          {' '}They stay drafts until someone assigns owners and sends them.
+        </Typography>
+        <Button fullWidth variant="contained" size="large" disabled={action.busy} onClick={next}>
+          Next: assign stakeholders
+        </Button>
+        <ActionError error={action.error} />
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Stage 2 screen: the latest Requirement Analyst result, its findings in four groups and what to
+ * do next. It polls while a run is queued or running so the user lands here and sees it finish. */
+export function AnalysisScreen(props: TabProps) {
+  const { req, can, onChanged } = props;
+  const [tick, setTick] = useState(0);
+  const state = useApi(() => endpoints.analysis(req.id), `${req.id}|${tick}`);
+  const running = ['queued', 'running'].includes(state.data?.run?.status ?? '');
+  useEffect(() => {
+    if (!running) return;
+    const t = window.setTimeout(() => setTick((n) => n + 1), 1500);
+    return () => window.clearTimeout(t);
+  }, [running, tick]);
+  // When a run finishes, refresh the requirement too: the workflow moves it to AI analysis.
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current && !running) onChanged();
+    wasRunning.current = running;
+  }, [running, onChanged]);
+  const action = useAction();
+  const refresh = () => setTick((n) => n + 1);
+
+  return (
+    <Loadable state={state}>
+      {(view) => {
+        const run = view.run;
+        if (!run) {
+          return (
+            <Card><CardContent>
+              <Stack spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+                <Typography>The Requirement Analyst has not run on this requirement yet.</Typography>
+                {can('requirement.analyze') && !req.is_locked && (
+                  <Button variant="contained" disabled={action.busy}
+                    onClick={() => void action.run(() => endpoints.runAgent(req.id, 'requirement_analyst'), refresh)}>
+                    Run AI analysis
+                  </Button>
+                )}
+                <ActionError error={action.error} />
+              </Stack>
+            </CardContent></Card>
+          );
+        }
+        const local = run.provider_kind === 'local_heuristic';
+        return (
+          <Grid container spacing={3}>
+            <Grid size={{ xs: 12, lg: 8 }}>
+              <Stack spacing={3}>
+                <Card variant="outlined" sx={{ bgcolor: 'action.hover' }}>
+                  <CardContent>
+                    <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1.5, gap: 1, flexWrap: 'wrap' }}>
+                      <Chip size="small" color="secondary" variant="outlined"
+                        label={`Requirement Analyst · ${local ? 'Local rules' : 'AI'}`} />
+                      <Typography variant="body2" color="text.secondary">
+                        {running ? 'Running…' : `Ran ${ranAgo(run.finished_at ?? run.created_at)} on ${run.sources} source${run.sources === 1 ? '' : 's'}`}
+                      </Typography>
+                    </Stack>
+                    {running && <LinearProgress aria-label="AI analysis running" sx={{ mb: 1.5 }} />}
+                    {run.status === 'failed' && <Alert severity="error">The analysis failed: {run.error}</Alert>}
+                    {run.summary && run.status === 'succeeded' && <Typography sx={{ fontSize: 17 }}>{run.summary}</Typography>}
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+                      Suggestions only: nothing here is confirmed until a person reviews it.
+                      {' '}{local ? 'Produced by the built-in rules (no external model).' : `Model ${run.model_id ?? 'unknown'}`} · prompt {run.prompt_version}
+                    </Typography>
+                  </CardContent>
+                </Card>
+                {!running && <Findings view={view} {...props} onChanged={refresh} />}
+              </Stack>
+            </Grid>
+            <Grid size={{ xs: 12, lg: 4 }}>
+              <Stack spacing={3}>
+                <Profile view={view} />
+                <DraftQuestions view={view} {...props} />
+              </Stack>
+            </Grid>
+          </Grid>
+        );
+      }}
+    </Loadable>
+  );
+}

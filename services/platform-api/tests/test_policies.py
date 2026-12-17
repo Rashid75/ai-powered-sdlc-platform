@@ -1,0 +1,78 @@
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from tests.factories import as_user, make_team
+
+pytestmark = pytest.mark.db
+
+
+@pytest.fixture
+def team(db_session: Session) -> dict[str, Any]:
+    return make_team(db_session)
+
+
+def test_six_templates_are_seeded(db_client: TestClient, team: Any) -> None:
+    r = db_client.get("/api/v1/templates", headers=as_user("dev@example.test"))
+    assert r.status_code == 200
+    codes = {t["code"] for t in r.json()}
+    assert {
+        "payment_workflow",
+        "new_feature",
+        "api_integration",
+        "regulatory_change",
+        "ui_enhancement",
+        "bug_fix",
+    } <= codes
+    payment = next(t for t in r.json() if t["code"] == "payment_workflow")
+    assert set(payment["approval_roles"]) == {"product_owner", "compliance_officer", "security"}
+    assert payment["ai_authority"]["auto_stage_transition"] is False
+    assert payment["ai_authority"]["auto_assign_reviewers"] is False
+
+
+def _template_body(**overrides: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "name": "Card controls",
+        "requirement_type": "new_feature",
+        "mandatory_sections": [{"key": "business_objective", "title": "Business objective"}],
+        "approval_roles": ["product_owner"],
+        "min_quality_score": 80,
+    }
+    return body | overrides
+
+
+def test_only_admins_manage_templates(db_client: TestClient, team: Any) -> None:
+    body = _template_body(code="card_controls")
+    r = db_client.post("/api/v1/templates", headers=as_user("pm@example.test"), json=body)
+    assert r.status_code == 403
+    r = db_client.post("/api/v1/templates", headers=as_user("admin@example.test"), json=body)
+    assert r.status_code == 201, r.text
+    assert r.json()["version"] == 1
+
+
+def test_new_version_deactivates_previous(db_client: TestClient, team: Any) -> None:
+    h = as_user("admin@example.test")
+    first = db_client.post(
+        "/api/v1/templates", headers=h, json=_template_body(code="card_controls")
+    ).json()
+    r = db_client.post(
+        f"/api/v1/templates/{first['id']}/versions",
+        headers=h,
+        json=_template_body(min_quality_score=90),
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["version"] == 2
+    versions = db_client.get(f"/api/v1/templates/{first['id']}/versions", headers=h).json()
+    assert [(v["version"], v["is_active"]) for v in versions] == [(2, True), (1, False)]
+
+
+def test_template_validation(db_client: TestClient, team: Any) -> None:
+    h = as_user("admin@example.test")
+    bad_role = _template_body(code="x_bad", approval_roles=["chief_wizard"])
+    assert db_client.post("/api/v1/templates", headers=h, json=bad_role).status_code == 422
+    no_approvers = _template_body(code="x_none", approval_roles=[])
+    assert db_client.post("/api/v1/templates", headers=h, json=no_approvers).status_code == 422
+    unknown_flag = _template_body(code="x_flag", ai_authority={"approve_requirements": True})
+    assert db_client.post("/api/v1/templates", headers=h, json=unknown_flag).status_code == 422

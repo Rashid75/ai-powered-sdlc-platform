@@ -1,0 +1,27 @@
+import '@testing-library/jest-dom/vitest';
+
+import { cleanup, configure } from '@testing-library/react';
+import { afterEach, vi } from 'vitest';
+
+// Screens load several API calls; under a parallel full run 1s is too tight for findBy*.
+configure({ asyncUtilTimeout: 3000 });
+
+// No test talks to a real backend: sign-in config resolves to "local, nobody signed in".
+// Individual tests override endpoints they need with vi.mocked(...).
+vi.mock('../shared/api/endpoints', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../shared/api/endpoints')>();
+  return {
+    endpoints: {
+      ...actual.endpoints,
+      authConfig: vi.fn(() => Promise.resolve({ mode: 'local', dev_users: [] })),
+      me: vi.fn(() => Promise.reject(new Error('not signed in'))),
+      // Least privilege by default: tests grant the permissions they need.
+      projectPermissions: vi.fn(() => Promise.resolve([])),
+    },
+  };
+});
+
+afterEach(() => {
+  cleanup();
+  window.sessionStorage.clear();
+});

@@ -1,0 +1,130 @@
+import type { Requirement } from '../../shared/api/types';
+
+export const STAGES = [
+  'intake',
+  'ai_analysis',
+  'stakeholders',
+  'discovery',
+  'consolidation',
+  'generation',
+  'validation',
+  'approval',
+  'handoff',
+];
+
+/** Stage names as the mocks show them, and the workspace view each stage opens. */
+export const STAGE_LABELS: Record<string, string> = {
+  intake: 'Intake',
+  ai_analysis: 'AI analysis',
+  stakeholders: 'Stakeholders',
+  discovery: 'Elicitation',
+  consolidation: 'Consolidate',
+  generation: 'Generate',
+  validation: 'Validate',
+  approval: 'Approve',
+  handoff: 'Handoff',
+};
+
+/** The screen each stage opens (one screen per stage, as in the mocks). */
+export const STAGE_VIEW: Record<string, string> = {
+  intake: 'intake',
+  ai_analysis: 'analysis',
+  stakeholders: 'stakeholders',
+  discovery: 'discovery',
+  consolidation: 'consolidate',
+  generation: 'generate',
+  validation: 'validate',
+  approval: 'approve',
+  handoff: 'handoff',
+};
+
+/** Supporting views that are not stages; they sit in the header's "More" menu. */
+export const MORE_VIEWS: [string, string][] = [
+  ['documents', 'Source documents'],
+  ['items', 'All requirement items'],
+  ['ai', 'AI assistant runs'],
+  ['versions', 'Versions & changes'],
+  ['trace', 'Traceability'],
+];
+
+/** Older links (notifications, bookmarks) keep working. */
+export const VIEW_ALIASES: Record<string, string> = {
+  overview: 'intake',
+  questions: 'discovery',
+  approval: 'approve',
+};
+
+export const viewStage = (view: string) =>
+  Object.entries(STAGE_VIEW).find(([, v]) => v === view)?.[0];
+
+/** What each kept stakeholder does in the business requirement phase. */
+export const RESPONSIBILITY_LABELS: Record<string, string> = {
+  approve: 'Approve',
+  input: 'Input',
+  review: 'Review',
+};
+
+/** Role checklists for the review round (mock 18). Ticked items are stored with the decision. */
+export const ROLE_CHECKLIST: Record<string, string[]> = {
+  product_owner: [
+    'Scope matches the business objective',
+    'Priorities and out-of-scope items are right',
+    'Stories describe real user value',
+  ],
+  compliance_officer: [
+    'Regulatory obligations (SAMA, PDPL and equivalents) are covered',
+    'Audit trail requirements are stated',
+    'Data retention and residency are addressed',
+  ],
+  security: [
+    'Authentication and authorisation rules are stated',
+    'Sensitive data is protected (masking, encryption)',
+    'Fraud and abuse cases are covered',
+  ],
+  qa_engineer: [
+    'Every story has testable acceptance criteria',
+    'Edge cases and failure paths are covered',
+    'NFR targets are measurable',
+  ],
+  solution_architect: [
+    'Affected systems and integrations are named',
+    'Technical constraints are realistic',
+  ],
+};
+
+export const checklistFor = (role: string) =>
+  ROLE_CHECKLIST[role] ?? ['The requirement is clear, complete and testable'];
+
+export interface TabProps {
+  req: Requirement;
+  onChanged: () => void;
+  /** Whether the signed-in user holds a permission in this requirement's project. Controls are
+   * hidden without it; the API enforces every rule regardless. */
+  can: (permission: string) => boolean;
+  /** Tell the page that questions changed (the stepper locks later stages until all are confirmed). */
+  onQuestionsChanged?: () => void;
+}
+
+/** Elicitation is complete only when every question is confirmed (or closed). Until then the
+ * stages after it are locked; the API enforces the same rule on every forward move. */
+export function unconfirmedCount(questions: { status: string }[]): number {
+  return questions.filter((q) => q.status !== 'confirmed' && q.status !== 'closed').length;
+}
+
+export function lockedByElicitation(stage: string, unconfirmed: number): boolean {
+  return unconfirmed > 0 && STAGES.indexOf(stage) > STAGES.indexOf('discovery');
+}
+
+/** Move the requirement forward to `stage` when it is behind it (an audited workflow transition
+ * with a reason). Never moves backwards and never reaches approval or handoff: those need
+ * review and sign-off. */
+export async function advanceTo(
+  req: Requirement,
+  stage: string,
+  reason: string,
+  move: (id: string, toStage: string, reason: string) => Promise<unknown>,
+) {
+  if (STAGES.indexOf(req.stage) < STAGES.indexOf(stage) && STAGES.indexOf(stage) < 7) {
+    await move(req.id, stage, reason);
+  }
+}

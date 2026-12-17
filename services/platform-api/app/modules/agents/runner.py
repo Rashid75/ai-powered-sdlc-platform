@@ -1,0 +1,309 @@
+"""Agent run lifecycle: request (synchronous checks) -> execute (background) -> apply output as
+suggestions. Every step is audited; failures are recorded on the run, never hidden."""
+
+import hashlib
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.errors import AppError, BusinessRuleError, ConflictError, NotFoundError
+from app.modules.agents.context import gather, read_project_classification
+from app.modules.agents.models import AgentConfig, AgentRun
+from app.modules.agents.registry import AGENTS, AgentDefinition
+from app.modules.ai_providers import contracts as ai
+from app.modules.audit.contracts import record_event
+from app.modules.identity import contracts as identity
+from app.modules.identity.contracts import Permission
+from app.modules.policies import contracts as policies
+from app.modules.requirements import contracts as requirements
+from app.modules.stakeholders import contracts as stakeholders
+from app.modules.workflows import contracts as workflows
+from app.shared.actor import Actor
+
+logger = logging.getLogger("app.agents")
+
+
+def definition(agent_key: str) -> AgentDefinition:
+    agent = AGENTS.get(agent_key)
+    if agent is None:
+        raise NotFoundError("Agent not found")
+    return agent
+
+
+def is_enabled(session: Session, agent_key: str) -> bool:
+    config = session.scalar(select(AgentConfig).where(AgentConfig.agent_key == agent_key))
+    return config.is_enabled if config else True
+
+
+# A queued or running run older than this is treated as abandoned.
+STALE_AFTER = timedelta(minutes=5)
+
+
+def request_run(session: Session, actor: Actor, agent_key: str, requirement_id: UUID) -> AgentRun:
+    agent = definition(agent_key)
+    req = requirements.get_requirement(session, actor, requirement_id)
+    identity.require(session, actor, Permission.REQUIREMENT_ANALYZE, req.project_id)
+    if not is_enabled(session, agent_key):
+        raise BusinessRuleError(f"{agent.name} is disabled by an administrator")
+    requirements.ensure_editable(session, req.id)
+    template = policies.get_template(session, req.template_id)
+    if agent.authority_flag and not getattr(template.ai_authority, agent.authority_flag):
+        raise BusinessRuleError(
+            f"Template {template.name} does not allow AI to "
+            f"{agent.authority_flag.replace('_', ' ')}"
+        )
+    busy = session.scalar(
+        select(AgentRun).where(
+            AgentRun.agent_key == agent_key,
+            AgentRun.requirement_id == req.id,
+            AgentRun.status.in_(("queued", "running")),
+        )
+    )
+    if busy is not None and busy.created_at < datetime.now(UTC) - STALE_AFTER:
+        # A worker died (process restart, crash) and left the run open: close it, audited.
+        mark_failed(session, actor, busy.id, "Abandoned: no result within the time limit")
+        busy = None
+    if busy is not None:
+        raise ConflictError(f"{agent.name} is already running for {req.key}")
+    run = AgentRun(
+        agent_key=agent_key,
+        requirement_id=req.id,
+        project_id=req.project_id,
+        status="queued",
+        prompt_version=agent.prompt_version,
+        context_tools=list(agent.context_tools),
+        created_by=actor.id,
+        updated_by=actor.id,
+    )
+    session.add(run)
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="agent.run_requested",
+        entity_type="agent_run",
+        entity_id=run.id,
+        project_id=req.project_id,
+        summary=f"{req.key}: {agent.name} run requested",
+        metadata={
+            "agent": agent_key,
+            "prompt_version": agent.prompt_version,
+            "context_tools": list(agent.context_tools),
+        },
+    )
+    return run
+
+
+def execute(session: Session, settings: Settings, actor: Actor, run_id: UUID) -> AgentRun:
+    """Run the agent. Expected failures (blocked by policy, provider error, invalid output) are
+    recorded on the run, and the gateway's usage row is kept for audit; only the applying of
+    suggestions is rolled back."""
+    run = session.get(AgentRun, run_id)
+    if run is None:
+        raise NotFoundError("Run not found")
+    agent = definition(run.agent_key)
+    run.status, run.started_at = "running", datetime.now(UTC)
+    session.flush()
+    ctx = gather(session, run.requirement_id, agent.context_tools)
+    system, prompt = agent.build_prompt(ctx)
+    run.input_hash = hashlib.sha256((system + prompt).encode()).hexdigest()
+    try:
+        result = ai.generate(
+            session,
+            settings,
+            actor,
+            task=agent.task,
+            project_id=run.project_id,
+            classification=read_project_classification(session, run.requirement_id),
+            system=system,
+            prompt=prompt,
+            schema=agent.schema(),
+            heuristic=lambda: agent.heuristic(ctx),
+            agent_run_id=run.id,
+        )
+        try:
+            output = agent.output_model.model_validate(result.output).model_dump(mode="json")
+        except ValidationError as exc:
+            raise BusinessRuleError(
+                f"The model output did not match the {agent.name} schema "
+                f"({exc.error_count()} errors)"
+            ) from exc
+        run.provider_kind, run.provider_name, run.model_id = (
+            result.provider_kind,
+            result.provider_name,
+            result.model_id,
+        )
+        run.input_tokens, run.output_tokens, run.cost_usd = (
+            result.input_tokens,
+            result.output_tokens,
+            result.cost_usd,
+        )
+        with session.begin_nested():
+            applied = APPLY[agent.key](session, actor, run, output)
+    except AppError as exc:
+        mark_failed(session, actor, run.id, exc.message)
+        return run
+    run.output, run.summary = output, f"{output.get('summary', '')} {applied}".strip()
+    run.status, run.finished_at = "succeeded", datetime.now(UTC)
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="agent.run_succeeded",
+        entity_type="agent_run",
+        entity_id=run.id,
+        project_id=run.project_id,
+        summary=f"{agent.name}: {run.summary[:300]}",
+        metadata={
+            "provider": result.provider_kind,
+            "model": result.model_id,
+            "input_hash": run.input_hash,
+            "tokens": result.input_tokens + result.output_tokens,
+        },
+    )
+    return run
+
+
+def mark_failed(session: Session, actor: Actor, run_id: UUID, error: str) -> None:
+    run = session.get(AgentRun, run_id)
+    if run is None:
+        logger.warning("agent run not found when marking it failed", extra={"run_id": str(run_id)})
+        return
+    run.status, run.error, run.finished_at = "failed", error[:2000], datetime.now(UTC)
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="agent.run_failed",
+        entity_type="agent_run",
+        entity_id=run.id,
+        project_id=run.project_id,
+        summary=f"{AGENTS[run.agent_key].name} failed: {error[:200]}",
+    )
+
+
+def execute_in_background(
+    session_factory: Callable[[], Session], settings: Settings, actor: Actor, run_id: UUID
+) -> None:
+    """Own transaction: output is committed on success; on failure the partial work is rolled
+    back and the failure is committed separately."""
+    session = session_factory()
+    try:
+        execute(session, settings, actor, run_id)
+        session.commit()
+    except Exception as exc:
+        session.rollback()
+        message = (
+            exc.message if isinstance(exc, AppError) else "Unexpected error while running the agent"
+        )
+        if not isinstance(exc, AppError):
+            logger.exception("agent run failed", extra={"run_id": str(run_id)})
+        failure = session_factory()
+        try:
+            mark_failed(failure, actor, run_id, message)
+            failure.commit()
+        finally:
+            failure.close()
+    finally:
+        session.close()
+
+
+# ---------------------------------------------------------------- apply output as suggestions
+
+
+def _apply_analysis(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
+    findings = requirements.add_findings(
+        session, actor, run.requirement_id, out["findings"], origin="ai", agent_run_id=run.id
+    )
+    questions = []
+    for q in out["questions"]:
+        idx = q.get("finding_index")
+        finding_id = findings[idx].id if isinstance(idx, int) and 0 <= idx < len(findings) else None
+        questions.append({**q, "finding_id": finding_id})
+    created = stakeholders.add_ai_questions(
+        session, actor, run.requirement_id, questions, agent_run_id=run.id
+    )
+    workflows.analysis_completed(session, actor, run.requirement_id, run.id)
+    return f"Stored {len(findings)} findings and {len(created)} draft questions for review."
+
+
+def _apply_stakeholders(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
+    valid = []
+    for s in out["suggestions"]:
+        try:
+            valid.append({**s, "user_id": UUID(s["user_id"])})
+        except ValueError:
+            continue
+    n = stakeholders.add_ai_assignments(
+        session, actor, run.requirement_id, valid, agent_run_id=run.id
+    )
+    by_key = {q.key: q.id for q in stakeholders.questions_with_answers(session, run.requirement_id)}
+    conflicts = [
+        {**c, "question_ids": [by_key[k] for k in c["question_keys"] if k in by_key]}
+        for c in out["conflicts"]
+    ]
+    m = stakeholders.add_ai_conflicts(
+        session, actor, run.requirement_id, conflicts, agent_run_id=run.id
+    )
+    return f"Stored {n} stakeholder suggestions and {m} possible conflicts."
+
+
+def _apply_generation(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
+    items: list[dict[str, Any]] = []
+    index: dict[str, int] = {}
+    skipped = 0
+    for raw in out["items"]:
+        parent = raw.get("parent_ref")
+        if raw["item_type"] == "acceptance_criterion" and parent not in index:
+            skipped += 1
+            continue
+        try:
+            body = requirements.validate_item_body(raw["item_type"], raw["body"])
+        except ValidationError:
+            skipped += 1
+            continue
+        index[raw["ref"]] = len(items)
+        items.append(
+            {
+                "item_type": raw["item_type"],
+                "title": raw["title"],
+                "body": body,
+                "section": raw.get("section"),
+                "confidence": raw.get("confidence"),
+                "parent_ref": index.get(parent) if parent else None,
+                "sources": raw.get("sources", []),
+            }
+        )
+    created = requirements.add_generated_items(
+        session, actor, run.requirement_id, items, origin="ai", agent_run_id=run.id
+    )
+    note = f" {skipped} invalid items were skipped." if skipped else ""
+    return f"Stored {len(created)} draft items as AI suggestions.{note}"
+
+
+def _apply_quality(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
+    requirements.record_quality_report(
+        session,
+        actor,
+        run.requirement_id,
+        overall=out["overall_score"],
+        dimensions=out["dimensions"],
+        issues=out["issues"],
+        agent_run_id=run.id,
+    )
+    return "Quality report recorded."
+
+
+APPLY: dict[str, Callable[[Session, Actor, AgentRun, dict[str, Any]], str]] = {
+    "requirement_analyst": _apply_analysis,
+    "stakeholder_analyst": _apply_stakeholders,
+    "requirement_engineer": _apply_generation,
+    "quality_checker": _apply_quality,
+}

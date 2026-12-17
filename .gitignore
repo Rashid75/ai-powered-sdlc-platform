@@ -1,0 +1,80 @@
+# ---------------------------------------------------------------
+# Secrets and local configuration — NEVER commit these
+# ---------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials*.json
+
+# ---------------------------------------------------------------
+# Product reference material kept outside the repository
+# (mock screens are stored in the team's document store, not here)
+# ---------------------------------------------------------------
+docs/product/mocks/*.png
+docs/product/mocks/*.jpg
+docs/product/mocks/*.jpeg
+docs/product/mocks/*.rar
+docs/product/mocks/*.zip
+*.pptx
+
+# ---------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.python-version
+!services/*/.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# ---------------------------------------------------------------
+# Node / frontend
+# ---------------------------------------------------------------
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# ---------------------------------------------------------------
+# Docker / local data
+# ---------------------------------------------------------------
+*.local.yml
+.docker-data/
+pgdata/
+
+# ---------------------------------------------------------------
+# Logs
+# ---------------------------------------------------------------
+*.log
+logs/
+
+# ---------------------------------------------------------------
+# IDE / OS
+# ---------------------------------------------------------------
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------------------------------------------------------------
+# Local assistant tooling (per-developer)
+# ---------------------------------------------------------------
+.claude/

@@ -1,0 +1,31 @@
+import type { RouteObject } from 'react-router';
+
+import { AiProvidersPage } from '../features/ai/AiProvidersPage';
+import { NewRequirementPage } from '../features/requirements/NewRequirementPage';
+import { RequirementPage } from '../features/requirements/RequirementPage';
+import { NotFoundPage } from '../pages/NotFoundPage';
+import { OverviewPage } from '../pages/OverviewPage';
+import { ProjectPage } from '../pages/ProjectPage';
+import { ProjectsPage } from '../pages/ProjectsPage';
+import { TasksPage } from '../pages/TasksPage';
+import { TemplatesPage } from '../pages/TemplatesPage';
+import { AppLayout } from './layout/AppLayout';
+
+/** Route table. Each feature route has a matching `enabled: true` item in shared/navigation.ts. */
+export const routes: RouteObject[] = [
+  {
+    path: '/',
+    element: <AppLayout />,
+    children: [
+      { index: true, element: <OverviewPage /> },
+      { path: 'projects', element: <ProjectsPage /> },
+      { path: 'projects/:projectId', element: <ProjectPage /> },
+      { path: 'requirements/new', element: <NewRequirementPage /> },
+      { path: 'requirements/:requirementId', element: <RequirementPage /> },
+      { path: 'tasks', element: <TasksPage /> },
+      { path: 'templates', element: <TemplatesPage /> },
+      { path: 'admin/ai', element: <AiProvidersPage /> },
+      { path: '*', element: <NotFoundPage /> },
+    ],
+  },
+];

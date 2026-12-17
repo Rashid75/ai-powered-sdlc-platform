@@ -1,0 +1,183 @@
+# Stage 8 — Business requirement phase, screen by screen (mocks 03–25)
+
+Date: 2026-12-16. Status: built and checked, awaiting review. Synthetic data only.
+
+## Goal
+
+Replace the workspace's nine nested tabs with one screen per stage, as the mocks show. The stage
+stepper is the navigation. External tools (Jira, email/Teams, calendar workshops) keep their place
+in the UI but are not implemented yet; every stage can be completed without them.
+
+## Screens
+
+| Stage (stepper) | Mock | Screen | Primary action |
+|---|---|---|---|
+| 1 Intake | 03, 04 | Requirement summary, source documents and extracted statements | Run AI analysis |
+| 2 AI analysis | 06 | Summary, 4 finding groups, detected profile, draft questions | Next: assign stakeholders |
+| 3 Stakeholders | 07 | Policy banner, include / role / person / responsibility / why / questions / respond by | Send questions |
+| 4 Req. Discovery | 08, 10 | Clarification board: Open · Answered needs BA check · Confirmed; question page | Consolidate answers |
+| 5 Consolidate | 12, 13 | Consolidated statements, conflicts and decisions, overdue responses | Generate spec |
+| 6 Generate | 14–17 | Tabs: User stories · NFRs & constraints · Rules & edge cases · Quality | Send for review |
+| 7 Validate | 18, 19 | Role-based review with checklist; request changes; report missing requirement | (reviewers decide) |
+| 8 Approve | 20 | Approval gate and sign-off status | Request sign-off |
+| 9 Handoff | 21, 25 | Locked baseline contents, package checklist, next step | Hand off package |
+
+Supporting views that are not stages (documents, versions, traceability, export) move into a
+"More" menu on the requirement header.
+
+## Stakeholder roles — kept to what the business requirement phase needs
+
+Six roles, down from fourteen offered before:
+
+| Role | Responsibility | When |
+|---|---|---|
+| Product Owner | Approve | Always (owns scope and priority) |
+| Business Analyst | Input | Always (writes and coordinates the requirement) |
+| Compliance officer | Approve | Payment, regulatory and API templates |
+| Security | Approve | Payment, regulatory and API templates |
+| Solution Architect | Input | When systems or integrations are involved |
+| QA Engineer | Review | Optional; checks acceptance criteria are testable |
+
+Operations, data owner, UX, tech lead, developer and DevOps are no longer suggested here; they can
+be involved in later phases. The RBAC roles themselves are unchanged. Templates move to a new
+version with the shorter lists (migration 0017); requirements already created keep the template
+version they were created with.
+
+## Review and sign-off (mocks 18–20)
+
+Two rounds, as in the mocks:
+
+1. **Validate (review).** "Send for review" freezes a draft version and asks each assigned
+   stakeholder with responsibility Approve or Review (except the owner) to review it. A reviewer
+   can approve, request changes, or report a missing requirement. Reporting a missing requirement
+   drafts a clarification question for the chosen person and returns the requirement to
+   discovery; reviews already given stay.
+2. **Approve (sign-off).** The gate now also requires all reviews to be approved. "Request
+   sign-off" asks the template's approval roles to sign, with MFA, as before. When every role has
+   signed, the baseline is locked.
+
+No AI step approves, confirms or signs anything.
+
+## External tools: UI kept, not implemented
+
+| Where | What the user sees | How to proceed without it |
+|---|---|---|
+| New requirement: Import from Jira | Card shown, "Not enabled yet" | Use the form |
+| Baseline: Jira sync | Panel "Jira not connected — added in a later phase" | Handoff does not need Jira |
+| Handoff: Jira links in package | Line marked "Not connected" | Not required for completeness |
+| Discovery: Schedule workshop | Button disabled, "Coming later" | Answer questions in the app |
+| Reminders "by email and Teams" | Sent as in-app notifications | In-app notifications and My tasks |
+
+## What was built
+
+### Backend
+
+| Change | Where |
+|---|---|
+| Migration **0017**: every active template gets a new version with the shorter role lists; old versions are deactivated, not edited | `alembic/versions/0017_simplify_stakeholder_roles.py` |
+| `PHASE_ROLES`, `responsibility()`; only phase roles can be assigned (422 otherwise); AI suggestions outside them are dropped; the heuristic suggests one person per role | `stakeholders/service.py`, `stakeholders/contracts.py`, `agents/heuristics.py` |
+| Stakeholder overview adds responsibility, question count and respond-by per person, and the template policy | `GET /requirements/{id}/stakeholders` |
+| "Send questions": keep mandatory + ticked people, give each draft an owner (suggested role → BA → owner), send | `POST /requirements/{id}/stakeholders/send-questions` |
+| In-app reminders and escalation (email/Teams later) | `POST /requirements/{id}/questions/remind` |
+| Migration **0018**: `reviews.kind` (`review` / `signoff`) and `reviews.checklist` | `alembic/versions/0018_review_rounds.py` |
+| Review round: send for review (Generate → Validate), approve / request changes (→ Generate), report missing requirement (one mandatory question, → Discovery) | `POST …/send-for-review`, `POST …/reviews/{id}/decision`, `POST …/reviews/{id}/missing` |
+| Gate check "All required reviews approved"; fails if content changed after review (content hash) | `workflows/service.py` `_reviews_check`, `requirements.content_hash` |
+| Sign-off counting ignores review-round rows; edits are blocked during review as well as sign-off | `workflows/service.py`, `requirements/service.py` |
+| My tasks show "Review …" separately from "Sign off …" | `dashboard/api.py` |
+
+### Frontend
+
+One screen per stage under `features/requirements/stages/` (`IntakeScreen`, `StakeholdersScreen`, `DiscoveryScreen` + `QuestionPage`, `ConsolidateScreen`, `GenerateScreen`, `ValidateScreen`, `ApproveScreen`, `HandoffScreen`; AI analysis kept as `AnalysisScreen`). The nested workspace tabs are gone. With no `?tab=` the page opens the current stage; old links (`overview`, `questions`, `approval`) still work. Breadcrumb "Requirements / REQ-xxx / Stage". Documents, all items, AI runs, versions and traceability are in **More**. Each screen's main action records the forward stage move with a reason (audited); none can reach approval or handoff.
+
+## Elicitation must be complete before Consolidate (added 2026-12-16)
+
+- Consolidate and every later stage stay locked until **every question is confirmed** (or closed with a reason). Unsent drafts count as not confirmed.
+- API: a forward move past Discovery (`POST …/transitions`) and `send-for-review` return 409 "N questions are not confirmed yet" (`stakeholders.unconfirmed_questions`, `workflows._require_elicitation_done`). This also applies when a reviewer sends a requirement back with a new question.
+- UI: stepper steps after Elicitation are disabled (tooltip shows how many are left), a link to a locked stage opens Elicitation with a note, and "Consolidate answers" is disabled until the count is zero. The step for the stage the requirement is already at always opens.
+- Old template versions: requirements created before migration 0017 stay on their old template version. Role lists are now filtered to the six phase roles when a template is read (`policies.PHASE_ROLES`, `_spec`), so those requirements are not asked for, or blocked by, roles that can no longer be assigned (found when REQ-011 was given an operations stakeholder).
+
+## Project members (added 2026-12-16)
+
+- The project page has a **Members** section: everyone sees who is in the project and their roles. Anyone with `project.manage` (project manager, product owner, administrator) can add a person from the directory, change their roles, or remove them. The roles offered are project manager plus the six phase roles; roles from later phases that a person already holds are kept when their roles are edited. An info note lists the phase roles nobody holds yet.
+- Uses the existing endpoints `PUT/DELETE /projects/{id}/members` and `GET /users/directory` (name, email, job title only). Every change is audited (`project.member_added`, `project.member_updated`, `project.member_removed`).
+- New guard: the last project manager or product owner can no longer lose that role through an edit (409); removing them was already blocked.
+- The **Add stakeholder** dialog now asks for the role first and lists the people who hold it, then everyone else. If nobody holds the role, it links to the project's members.
+- Stakeholders with roles outside the phase (added before the roles were narrowed) are hidden on the stakeholder screen and dropped when questions are sent.
+- The dev user switcher lists only people holding a phase role, plus the administrator. "New requirement" was removed from the sidebar; it is started from a project page.
+
+## AI providers admin screen (added 2026-12-17)
+
+- New page **AI providers** (`/admin/ai`), shown in the sidebar only to people with `ai.configure` (administrators). It uses the existing admin API from stage 4–5; no backend change.
+- Sections:
+  - **Status banner:** whether any task sends content to an external model. Today none do: every task uses the local rules engine, so no data leaves.
+  - **Which model does each task:** one row per AI task. Only models whose provider and model are both switched on can be chosen.
+  - **Providers:** Anthropic, an in-region chat-completions gateway, or the local engine; where data is processed, the highest data level it may receive, whether its key is configured, and an on/off switch.
+  - **Models**, and **usage this month** with a monthly token limit.
+- Controls on the screen (the API enforces them all):
+  - There is no field for an API key. Only the secret *name* is entered; the server reads `APP_SECRET_<NAME>` from the environment or secrets manager.
+  - New providers are added switched off.
+  - An external provider approved above Internal needs an approval reference (DPIA or data-residency approval).
+  - The provider's own retry on another of its models is off by default.
+  - Every change is audited (`ai_provider.*`, `ai_model.*`, `ai_route.set`, `ai_budget.set`).
+- Not built: a "test connection" button (it would send a request to the provider; to be added with the first real provider).
+- Test setup: the async wait for UI tests was raised from 1 s to 3 s, because the full parallel run had become timing-sensitive.
+
+## AI provider hardening (added 2026-12-17)
+
+Why: an administrator account that could edit a provider's address could otherwise point a stored key at another server, and one person alone could start sending requirement content outside the platform.
+
+| Control | Where it is enforced |
+|---|---|
+| **A key is only sent to hosts the deployment allows.** `APP_SECRET_HOSTS_<REF>` (comma-separated host names) is set next to `APP_SECRET_<REF>` by whoever runs the deployment, never through the app. The key is released only for an `https` address on port 443 with no user name or password, whose host is on that list. | `app/shared/secrets.py` (`resolve_for`), used by AI calls and Jira |
+| **AI keys have their own names.** AI providers must use `AI_<NAME>`; Jira may not use an `AI_` name. So one integration cannot pick up another's key. | `ai_providers/schemas.py`, `integrations/schemas.py` |
+| **Anthropic providers have no editable address.** Calls always go to `https://api.anthropic.com`, and a `base_url` is refused. Gateway calls never follow redirects. | `ai_providers/adapters.py`, `admin.py` |
+| **MFA for every change.** Changing or approving AI settings needs `ai.configure` and an MFA sign-in. Reading them does not need MFA. | `ai_providers/admin.py` |
+| **Four-eyes approval.** Switching on an external provider, routing a task to an external model and allowing a model fallback become *change requests* (HTTP 202). They take effect only when a different administrator, with MFA, approves. Rejecting needs a reason. Only the requester can cancel. Other administrators get an in-app notification. | `admin.py`, `api.py` (`/admin/ai/changes`, `/approve`, `/reject`, `/cancel`) |
+| **Approval is re-checked.** At approval the provider settings must match what was requested, the key must be set and its host allowed, and the data-level rule must still hold. Otherwise the approval is refused or the request is cancelled. | `admin.approve` |
+| **Editing switches it off.** Changing an external provider's address, secret name or (upward) data level switches it off and cancels its pending requests. Switching it on again needs a new approval. | `admin.update_provider` |
+| **The safe direction is immediate.** Switching off, or moving a task back to the local engine, needs no approval. | `admin.py` |
+| **Local `.env` only in local development.** `APP_SECRET_*` lines in `services/platform-api/.env` (git-ignored) are read only when `APP_ENV=local`. Real environment variables win. Tests never read `.env`. | `secrets._local_dotenv`, `tests/conftest.py` |
+
+- Migration **0019** `ai_providers.change_requests`: action, target, settings snapshot, summary, status, decision. Every step is audited (`ai_change.requested/approved/rejected/cancelled`).
+- Screen: a **Changes waiting for a second administrator** section with Approve / Reject (your own requests show "Waiting for another administrator" and Cancel). A "Key may be sent to" column shows the target host and the hosts the server allows. There is an MFA notice when signed in without MFA, a "Sent for approval" message after a 202, and the secret name must start with `AI_`.
+- Seed: a second synthetic administrator `admin2@example.test` (Noor Admin), so approvals can be tried locally.
+
+### Connecting a provider (example: a gateway with an OpenAI-compatible API)
+
+1. Put the key in the secrets manager, or for local development only in `services/platform-api/.env`. Use synthetic or non-sensitive data while testing:
+   `APP_SECRET_AI_MYGATEWAY=<key>` and `APP_SECRET_HOSTS_AI_MYGATEWAY=<gateway host>`. Restart the API.
+2. Admin 1 (with MFA): **+ Add provider**, type *In-region gateway*, Gateway URL, secret name `AI_MYGATEWAY`, data level Internal. Then add a model.
+3. Admin 1 switches the provider on, which creates a request. Admin 2 approves it. Route a task the same way (another approval).
+
+## Not implemented (placeholders only)
+
+- Jira import, Jira sync and Jira links (panel and package line say "Not connected").
+- Schedule workshop / Escalate to workshop (disabled, "Coming in a later phase").
+- Email and Teams delivery of questions and reminders (in-app notifications only).
+- Attach evidence on an answer, Export PDF (Markdown export works).
+- AI-proposed conflict resolution (mock 12): the BA chooses a position and records a rationale; no agent proposes one yet.
+
+## Known limitation
+
+The local rules engine (no approved model) does not turn confirmed answers into section-tagged rules, so the quality check can report mandatory sections as uncovered until the BA adds rules. A configured model, or a later heuristic change, closes this.
+
+## Checks (2026-12-17, after AI provider hardening)
+
+- Backend: pytest 157 passed; ruff check and format clean; mypy clean (116 files). Migration 0019 applied to the dev database; the second admin was seeded.
+- Frontend: tsc, eslint clean; vitest 51 passed (11 files), on two runs in a row; production build OK. The slow new-requirement test's limit was raised from 15 s to 30 s (it was timing out only under the parallel run).
+- Browser: `/admin/ai` loads against the restarted API with the approvals section, host column and routing note.
+
+## Checks (2026-12-16)
+
+- Backend: pytest 140 passed (after project members); ruff check and format clean; mypy clean (116 files). Migrations 0017 and 0018 applied to the dev database.
+- Frontend: tsc, eslint clean; vitest 49 passed (11 files); production build OK.
+- Browser walkthrough with synthetic data (REQ-012): intake → AI analysis → stakeholders (4 roles, 7 questions) → discovery (answer confirmed on the question page) → consolidate (conflict decided, D-01) → generate (maker-checker hint, edge case Applies / Not needed) → validate (checklist approval, report missing requirement → Q-08 → back to discovery; gate then required a new review because content changed) → approve (blocked without MFA, then signed) → baseline v1.0 → handoff without Jira.
+- Bug found in the walkthrough and fixed: reporting a missing requirement recorded the reviewer's own review as "cancelled" instead of "changes requested". Regression assertion added. The REQ-012 dev record keeps the old value.
+
+## Risk & Controls Note
+
+- **Regulatory / data protection:** no new personal data fields. Reviewer checklists and send-back reasons are stored with the review and audited (`review.approved`, `review.missing_requirement`, `question.reminded`, `question.escalated`). Walkthrough used synthetic data only.
+- **Security:** approvals stay human-only. The review round needs `review.submit` and the assigned reviewer; sign-off still needs `requirement.approve`, the template role, MFA and maker-checker (owner cannot approve; one person signs for one role). Content is frozen during review and sign-off, and a review stops counting if the content hash changes. No AI step confirms, approves or signs.
+- **Data residency / cross-border:** no new external calls. Jira, calendar, email and Teams are deliberately not connected; when they are, each needs a residency and DPA review (KSA/UAE/Bahrain) before enabling.
+- **Required controls / approvals:** review migrations 0017–0019 before any shared environment; set `APP_SECRET_HOSTS_<REF>` with every AI key and keep at least two administrators with MFA; confirm the six phase roles and per-template approval roles with Compliance; approve each external integration separately later.
+- **Residual risk:** Low for this change. Medium for the local rules engine's quality signal (see the known limitation): the gate stays strict, so the risk is friction, not a weaker control.

@@ -1,0 +1,346 @@
+"""Public interface of the stakeholders module."""
+
+from collections.abc import Sequence
+from datetime import date
+from typing import Any
+from uuid import UUID
+
+from pydantic import BaseModel
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.modules.audit.contracts import record_event
+from app.modules.policies import contracts as policies
+from app.modules.requirements import contracts as requirements
+from app.modules.stakeholders import service
+from app.modules.stakeholders.models import Assignment, Conflict, Question
+from app.shared.actor import Actor
+
+
+class QuestionSummary(BaseModel):
+    id: UUID
+    requirement_id: UUID
+    project_id: UUID
+    key: str
+    text: str
+    status: str
+    is_mandatory: bool
+    section: str | None = None
+    origin: str | None = None
+    owner_id: UUID | None
+    due_date: date | None
+    accepted_answer: str | None = None
+    answers: list[str] = []
+
+
+class GateCounts(BaseModel):
+    mandatory_unanswered: int
+    open_conflicts: int
+    assigned_roles: list[str]
+
+
+def gate_counts(session: Session, requirement_id: UUID) -> GateCounts:
+    mandatory = (
+        session.scalar(
+            select(func.count())
+            .select_from(Question)
+            .where(
+                Question.requirement_id == requirement_id,
+                Question.is_mandatory.is_(True),
+                Question.status.in_(("draft", "open", "answered")),
+            )
+        )
+        or 0
+    )
+    conflicts = (
+        session.scalar(
+            select(func.count())
+            .select_from(Conflict)
+            .where(Conflict.requirement_id == requirement_id, Conflict.status == "open")
+        )
+        or 0
+    )
+    roles = sorted(
+        {a.role for a in service.assignments(session, requirement_id) if a.status == "assigned"}
+    )
+    return GateCounts(
+        mandatory_unanswered=int(mandatory), open_conflicts=int(conflicts), assigned_roles=roles
+    )
+
+
+def unconfirmed_questions(session: Session, requirement_id: UUID) -> int:
+    """Questions not yet confirmed by the BA (or closed). Elicitation is complete only at zero."""
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(Question)
+            .where(
+                Question.requirement_id == requirement_id,
+                Question.status.in_(("draft", "open", "answered")),
+            )
+        )
+        or 0
+    )
+
+
+def assigned_user_ids(
+    session: Session, requirement_id: UUID, roles: Sequence[str] | None = None
+) -> list[UUID]:
+    return sorted(
+        {
+            a.user_id
+            for a in service.assignments(session, requirement_id)
+            if a.status == "assigned" and (roles is None or a.role in roles)
+        }
+    )
+
+
+def questions_with_answers(session: Session, requirement_id: UUID) -> list[QuestionSummary]:
+    qs = service.questions(session, requirement_id)
+    answers = service.answers_for(session, [q.id for q in qs])
+    out = []
+    for q in qs:
+        accepted = next((a.body for a in answers.get(q.id, []) if a.is_accepted), None)
+        latest = answers.get(q.id, [])
+        out.append(
+            QuestionSummary.model_validate(q, from_attributes=True).model_copy(
+                update={
+                    "accepted_answer": accepted or (latest[-1].body if latest else None),
+                    "answers": [a.body for a in latest],
+                }
+            )
+        )
+    return out
+
+
+def open_questions_for_user(session: Session, user_id: UUID) -> list[QuestionSummary]:
+    rows = session.scalars(
+        select(Question)
+        .where(Question.owner_id == user_id, Question.status == "open")
+        .order_by(Question.due_date.nulls_last())
+    )
+    return [QuestionSummary.model_validate(q, from_attributes=True) for q in rows]
+
+
+def drafts_awaiting_review(session: Session, project_ids: Sequence[UUID] | None) -> int:
+    stmt = select(func.count()).select_from(Question).where(Question.status == "draft")
+    if project_ids is not None:
+        stmt = stmt.where(Question.project_id.in_(list(project_ids)))
+    return int(session.scalar(stmt) or 0)
+
+
+def add_ai_questions(
+    session: Session,
+    actor: Actor,
+    requirement_id: UUID,
+    questions: Sequence[dict[str, Any]],
+    *,
+    agent_run_id: UUID,
+) -> list[QuestionSummary]:
+    """Store AI-drafted questions as drafts. They are sent only after a person reviews them,
+    unless the template's AI authority explicitly allows sending without review."""
+    from app.modules.identity import contracts as identity
+
+    req = requirements.load_requirement(session, requirement_id)
+    template = policies.get_template(session, req.template_id)
+    existing = {q.text.strip().lower() for q in service.questions(session, requirement_id)}
+    created = []
+    for raw in questions:
+        text = str(raw["text"]).strip()[:5000]
+        if not text or text.lower() in existing:
+            continue
+        role = raw.get("suggested_role")
+        owners = identity.users_with_project_role(session, req.project_id, role) if role else []
+        q = service._new_question(
+            session,
+            actor,
+            req,
+            text=text,
+            origin="ai",
+            rationale=raw.get("rationale"),
+            section=raw.get("section"),
+            options=raw.get("options") or [],
+            owner_id=owners[0].id if owners else None,
+            suggested_role=role,
+            mandatory=bool(raw.get("mandatory")),
+            agent_run_id=agent_run_id,
+            finding_id=raw.get("finding_id"),
+        )
+        if template.ai_authority.send_questions_without_review and q.owner_id:
+            service._send(session, actor, req, q)
+        created.append(q)
+        existing.add(text.lower())
+    if created:
+        record_event(
+            session,
+            actor,
+            action="question.ai_drafted",
+            entity_type="requirement",
+            entity_id=req.id,
+            project_id=req.project_id,
+            summary=f"{req.key}: {len(created)} AI-drafted questions",
+            metadata={
+                "agent_run_id": str(agent_run_id),
+                "auto_sent": template.ai_authority.send_questions_without_review,
+            },
+        )
+    return [QuestionSummary.model_validate(q, from_attributes=True) for q in created]
+
+
+def add_ai_assignments(
+    session: Session,
+    actor: Actor,
+    requirement_id: UUID,
+    suggestions: Sequence[dict[str, Any]],
+    *,
+    agent_run_id: UUID,
+) -> int:
+    """AI suggestions are stored with status 'suggested'; a person applies them."""
+    from app.modules.identity import contracts as identity
+
+    req = requirements.load_requirement(session, requirement_id)
+    count = 0
+    for s in suggestions:
+        uid = s["user_id"]
+        # Only business requirement phase roles, whatever the model suggested.
+        if s["role"] not in service.PHASE_ROLES:
+            continue
+        if not identity.is_project_member(session, uid, req.project_id):
+            continue
+        _, changed = service._upsert_assignment(
+            session,
+            actor,
+            req,
+            user_id=uid,
+            role=s["role"],
+            reason=s.get("reason"),
+            mandatory=bool(s.get("is_mandatory")),
+            origin="ai",
+            status="suggested",
+            agent_run_id=agent_run_id,
+        )
+        count += int(changed)
+    return count
+
+
+def add_ai_conflicts(
+    session: Session,
+    actor: Actor,
+    requirement_id: UUID,
+    items: Sequence[dict[str, Any]],
+    *,
+    agent_run_id: UUID,
+) -> int:
+    req = requirements.load_requirement(session, requirement_id)
+    open_titles = {
+        c.title.lower() for c in service.conflicts(session, requirement_id) if c.status == "open"
+    }
+    n = 0
+    for c in items:
+        if str(c["title"]).lower() in open_titles:
+            continue
+        session.add(
+            Conflict(
+                requirement_id=req.id,
+                project_id=req.project_id,
+                title=str(c["title"])[:200],
+                description=str(c["description"]),
+                positions=c.get("positions", []),
+                question_ids=c.get("question_ids", []),
+                origin="ai",
+                agent_run_id=agent_run_id,
+                created_by=actor.id,
+                updated_by=actor.id,
+            )
+        )
+        n += 1
+    session.flush()
+    return n
+
+
+def decisions_text(session: Session, requirement_id: UUID) -> list[dict[str, str]]:
+    return [
+        {"key": d.key, "title": d.title, "decision": d.decision}
+        for d in service.decisions(session, requirement_id)
+    ]
+
+
+def has_assignment(session: Session, requirement_id: UUID, user_id: UUID) -> bool:
+    return bool(
+        session.scalar(
+            select(func.count())
+            .select_from(Assignment)
+            .where(
+                Assignment.requirement_id == requirement_id,
+                Assignment.user_id == user_id,
+                Assignment.status == "assigned",
+            )
+        )
+    )
+
+
+open_question_counts = service.open_question_counts
+run_reminders = service.run_reminders
+
+
+def drafts_for_requirement(session: Session, requirement_id: UUID) -> int:
+    stmt = (
+        select(func.count())
+        .select_from(Question)
+        .where(Question.requirement_id == requirement_id, Question.status == "draft")
+    )
+    return int(session.scalar(stmt) or 0)
+
+
+def reviewers(
+    session: Session, requirement_id: UUID, approval_roles: Sequence[str]
+) -> list[tuple[UUID, str]]:
+    """Kept stakeholders who review the generated spec (responsibility Approve or Review), one
+    entry per person on their first such role."""
+    seen: set[UUID] = set()
+    out = []
+    for a in service.assignments(session, requirement_id):
+        if a.status != "assigned" or a.user_id in seen:
+            continue
+        if service.responsibility(a.role, approval_roles) in (service.APPROVE, service.REVIEW):
+            seen.add(a.user_id)
+            out.append((a.user_id, a.role))
+    return out
+
+
+def add_reviewer_question(
+    session: Session,
+    actor: Actor,
+    requirement_id: UUID,
+    *,
+    text: str,
+    rationale: str,
+    owner_id: UUID,
+    due: date | None,
+) -> QuestionSummary:
+    """A reviewer reported a missing requirement: draft and send one mandatory question to the
+    chosen stakeholder. Called by the workflows module for the reviewer's own review only."""
+    req = requirements.load_requirement(session, requirement_id)
+    service._member(session, owner_id, req)
+    q = service._new_question(
+        session,
+        actor,
+        req,
+        text=text,
+        origin="manual",
+        rationale=rationale,
+        owner_id=owner_id,
+        due=due,
+        mandatory=True,
+    )
+    service._send(session, actor, req, q)
+    service._audit(
+        session,
+        actor,
+        req,
+        "question.created",
+        "question",
+        q.id,
+        f"{q.key} raised by a reviewer as a missing requirement",
+    )
+    return QuestionSummary.model_validate(q, from_attributes=True)

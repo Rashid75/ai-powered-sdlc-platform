@@ -1,0 +1,585 @@
+"""Deterministic, offline agent logic (provider ``local_heuristic``). Used by default so the
+platform works with no external AI, and as a predictable baseline for evaluations."""
+
+import re
+from typing import Any
+
+AMBIGUOUS = {
+    "fast": "Define a measurable response time (e.g. p95 < 2 s).",
+    "quickly": "Define a measurable time limit.",
+    "secure": "State the concrete controls (MFA, encryption, roles).",
+    "user-friendly": "Describe the usability criteria to test against.",
+    "easy": "Describe what 'easy' means as a testable criterion.",
+    "etc": "List all cases explicitly instead of 'etc'.",
+    "as needed": "State who decides and when.",
+    "appropriate": "Say what is appropriate and who decides.",
+    "some": "Quantify 'some'.",
+    "several": "Quantify 'several'.",
+    "flexible": "State which variations must be supported.",
+    "real-time": "State the maximum acceptable delay.",
+    "support": "State exactly what 'support' includes.",
+}
+
+SECTION_HINTS: dict[str, tuple[str, ...]] = {
+    "business_objective": (
+        "objective",
+        "goal",
+        "so that",
+        "reduce",
+        "increase",
+        "improve",
+        "because",
+    ),
+    "scope": ("scope", "in scope", "out of scope", "only", "excluding"),
+    "user_roles": ("user", "role", "admin", "maker", "checker", "approver", "customer", "operator"),
+    "approval_flow": ("approve", "approval", "maker", "checker", "authoris", "authoriz"),
+    "limits": ("limit", "maximum", "minimum", "threshold", "cap", "sar", "aed", "bhd"),
+    "audit_compliance": ("audit", "log", "retention", "regulat", "compliance", "sama", "pdpl"),
+    "failure_handling": ("fail", "error", "retry", "reject", "timeout", "reversal", "rollback"),
+    "security": ("mfa", "2fa", "otp", "encrypt", "permission", "role-based", "authentication"),
+    "user_journeys": ("journey", "flow", "step", "screen", "navigate"),
+    "business_rules": ("must", "rule", "shall", "only if", "cannot"),
+    "nfrs": ("performance", "availability", "uptime", "response time", "latency", "throughput"),
+    "interface_contract": ("api", "endpoint", "payload", "schema", "version"),
+    "data_mapping": ("field", "mapping", "data", "format"),
+    "regulation": ("regulation", "circular", "article", "law", "deadline"),
+    "impact": ("impact", "affected", "customers"),
+    "controls": ("control", "evidence", "check"),
+    "screens": ("screen", "page", "button", "label", "form"),
+    "accessibility": ("accessib", "arabic", "rtl", "contrast", "screen reader"),
+    "current_behaviour": ("currently", "today", "steps to reproduce", "bug", "error"),
+    "expected_behaviour": ("expected", "should"),
+}
+
+# Only the roles the business requirement phase needs (see stakeholders.PHASE_ROLES); other
+# specialists join in later phases.
+ROLE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "compliance_officer": ("regulat", "compliance", "sama", "pdpl", "aml", "kyc", "audit"),
+    "security": ("security", "mfa", "otp", "password", "encrypt", "fraud", "access"),
+    "solution_architect": ("api", "integration", "core banking", "architecture", "migration"),
+}
+
+
+def _text(ctx: dict[str, Any]) -> str:
+    req = ctx["read_requirement"]
+    parts = [req["title"], req["description"], req.get("business_objective") or ""]
+    for item in ctx.get("read_items", []):
+        parts.append(item["title"])
+        parts.extend(str(v) for v in item.get("body", {}).values())
+    for q in ctx.get("read_questions", []):
+        if q.get("accepted_answer"):
+            parts.append(q["accepted_answer"])
+    return " ".join(parts).lower()
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", text) if len(s.strip()) > 8]
+
+
+# ---------------------------------------------------------------- requirement analyst
+
+
+SYSTEM_HINTS: dict[str, tuple[str, ...]] = {
+    "Core banking API": (
+        "core banking",
+        "account",
+        "payment",
+        "beneficiar",
+        "transfer",
+        "payroll",
+        "salary",
+    ),
+    "Payment gateway": ("card", "gateway", "acquir"),
+    "Notifications": ("notif", "sms", "email", "alert", "otp"),
+    "Identity & access": ("login", "sign in", "role", "permission", "mfa", "approv"),
+    "Reporting": ("report", "statement", "export", "dashboard"),
+    "Jira": ("jira",),
+}
+
+SCOPE_HINTS: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (
+        ("web", "mobile", "app", "api", "portal", "channel"),
+        "Channels are not stated",
+        "Which channels are in scope (web, mobile app, open API)?",
+    ),
+    (
+        ("out of scope", "not in scope", "excluded", "phase 2", "later phase"),
+        "Scope boundary is not stated",
+        "What is explicitly out of scope for this release?",
+    ),
+)
+
+
+def _first_sentence(text: str) -> str:
+    sentences = _sentences(text)
+    return sentences[0].rstrip(".") + "." if sentences else text.strip()
+
+
+def analyse(ctx: dict[str, Any]) -> dict[str, Any]:
+    text = _text(ctx)
+    req = ctx["read_requirement"]
+    template = ctx["read_template"]
+    existing = {f["text"].lower() for f in ctx.get("read_findings", [])}
+    bank = {q["section"]: q for q in template["question_bank"]}
+    findings: list[dict[str, Any]] = []
+    questions: list[dict[str, Any]] = []
+    missing: list[str] = []
+
+    def add(kind: str, title: str, msg: str, severity: str, section: str | None = None) -> bool:
+        if msg.lower() in existing:
+            return False
+        findings.append(
+            {"kind": kind, "title": title, "text": msg, "severity": severity, "section": section}
+        )
+        return True
+
+    for section in template["mandatory_sections"]:
+        hints = SECTION_HINTS.get(section["key"], (section["key"].replace("_", " "),))
+        if any(h in text for h in hints):
+            continue
+        # A filled-in business objective field covers that section, whatever its wording.
+        if section["key"] == "business_objective" and (req.get("business_objective") or "").strip():
+            continue
+        missing.append(section["title"].lower())
+        detail = section.get("description") or ""
+        msg = f"Mandatory section '{section['title']}' is not covered: {detail}".strip()
+        if not add("gap", f"{section['title']} not defined", msg, "high", section["key"]):
+            continue
+        bq = bank.get(section["key"])
+        questions.append(
+            {
+                "text": bq["text"]
+                if bq
+                else f"Please describe the {section['title'].lower()} for this requirement.",
+                "rationale": (bq or {}).get("rationale")
+                or f"Required by template {template['name']}",
+                "section": section["key"],
+                "suggested_role": (bq or {}).get("suggested_role"),
+                "mandatory": True,
+                "options": (bq or {}).get("options", []),
+                "finding_index": len(findings) - 1,
+            }
+        )
+    for word, advice in AMBIGUOUS.items():
+        if re.search(rf"\b{re.escape(word)}\b", text):
+            add(
+                "ambiguity",
+                f"'{word.capitalize()}' is not measurable",
+                f"Ambiguous term '{word}'. {advice}",
+                "medium",
+            )
+    if not re.search(r"\d", req["description"]):
+        add(
+            "assumption",
+            "No figures given",
+            "No figures (limits, volumes, timings) are given; values will be assumed until "
+            "confirmed.",
+            "medium",
+        )
+    for hints, title, question in SCOPE_HINTS:
+        if not any(h in text for h in hints):
+            add("scope_question", title, question, "low")
+    payment = req["requirement_type"] in ("payment_workflow", "regulatory_change")
+    if payment:
+        add(
+            "risk",
+            "Regulated money movement",
+            "Money movement / regulated change: confirm maker-checker, audit trail and regulator "
+            "reporting impact.",
+            "high",
+            "audit_compliance",
+        )
+    systems = [name for name, hints in SYSTEM_HINTS.items() if any(h in text for h in hints)]
+    impact_reason = (
+        "money movement"
+        if req["requirement_type"] == "payment_workflow"
+        else "regulated change"
+        if req["requirement_type"] == "regulatory_change"
+        else "customer-facing change"
+        if req["requirement_type"] in ("new_feature", "api_integration")
+        else "limited change"
+    )
+    impact = (
+        "high"
+        if payment
+        else "medium"
+        if req["requirement_type"] in ("new_feature", "api_integration")
+        else "low"
+    )
+    gap_text = ", ".join(missing[:5]) if missing else ""
+    summary = _first_sentence(req["description"])
+    summary += (
+        f" The submission does not yet define {gap_text}."
+        if gap_text
+        else " All mandatory template sections are at least mentioned."
+    )
+    return {
+        "summary": summary[:2000],
+        "profile": {"impact": impact, "impact_reason": impact_reason, "systems": systems[:10]},
+        "findings": findings[:40],
+        "questions": questions[:30],
+    }
+
+
+# ---------------------------------------------------------------- stakeholder analyst
+
+
+def stakeholders(ctx: dict[str, Any]) -> dict[str, Any]:
+    text = _text(ctx)
+    template = ctx["read_template"]
+    wanted: dict[str, str] = {
+        r: "Mandatory stakeholder in the template" for r in template["mandatory_stakeholder_roles"]
+    }
+    for role, words in ROLE_KEYWORDS.items():
+        hit = next((w for w in words if w in text), None)
+        if hit and role not in wanted:
+            wanted[role] = f"The requirement mentions '{hit}'"
+    # One person per role keeps the list short; the BA can add or swap people.
+    suggestions = []
+    for member in ctx["read_project_team"]:
+        for role in member["roles"]:
+            if role in wanted:
+                suggestions.append(
+                    {"user_id": member["user_id"], "role": role, "reason": wanted.pop(role)}
+                )
+    conflicts = []
+    for q in ctx.get("read_questions", []):
+        answers = q.get("answers") or []
+        if len({a.strip().lower() for a in answers}) > 1:
+            conflicts.append(
+                {
+                    "title": f"Different answers to {q['key']}",
+                    "description": f"Stakeholders gave different answers to: {q['text']}",
+                    "question_keys": [q["key"]],
+                }
+            )
+    return {
+        "summary": f"{len(suggestions)} stakeholder suggestions; "
+        f"{len(conflicts)} possible conflicts.",
+        "suggestions": suggestions[:30],
+        "conflicts": conflicts[:10],
+    }
+
+
+# ---------------------------------------------------------------- requirement engineer
+
+
+def _actor(text: str) -> str:
+    for word in (
+        "approver",
+        "maker",
+        "checker",
+        "admin",
+        "operator",
+        "customer",
+        "corporate user",
+        "finance",
+        "user",
+    ):
+        if word in text.lower():
+            return word
+    return "business user"
+
+
+def generate(ctx: dict[str, Any]) -> dict[str, Any]:
+    req = ctx["read_requirement"]
+    template = ctx["read_template"]
+    existing_titles = {i["title"].lower() for i in ctx.get("read_items", [])}
+    items: list[dict[str, Any]] = []
+
+    def add(item: dict[str, Any]) -> None:
+        if item["title"].lower() not in existing_titles:
+            existing_titles.add(item["title"].lower())
+            items.append(item)
+
+    src_desc = [{"source_type": "manual", "reference": f"{req['key']} description"}]
+    actor = _actor(req["description"])
+    statements = _sentences(req["description"])
+    for n, s in enumerate(statements[:8], start=1):
+        low = s.lower()
+        if any(w in low for w in ("must", "shall", "cannot", "only", "never")):
+            add(
+                {
+                    "ref": f"br{n}",
+                    "item_type": "business_rule",
+                    "title": s[:300],
+                    "body": {},
+                    "section": "business_rules",
+                    "parent_ref": None,
+                    "confidence": 0.6,
+                    "sources": src_desc,
+                }
+            )
+        else:
+            add(
+                {
+                    "ref": f"fr{n}",
+                    "item_type": "functional_requirement",
+                    "title": s[:300],
+                    "body": {},
+                    "section": None,
+                    "parent_ref": None,
+                    "confidence": 0.5,
+                    "sources": src_desc,
+                }
+            )
+    story_ref = "us1"
+    add(
+        {
+            "ref": story_ref,
+            "item_type": "user_story",
+            "title": req["title"][:300],
+            "body": {
+                "as_a": actor,
+                "i_want": req["title"].lower(),
+                "so_that": (req.get("business_objective") or "the business objective is met"),
+            },
+            "section": "user_journeys",
+            "parent_ref": None,
+            "confidence": 0.6,
+            "sources": src_desc,
+        }
+    )
+    if any(i["ref"] == story_ref for i in items):
+        add(
+            {
+                "ref": "ac1",
+                "item_type": "acceptance_criterion",
+                "title": "Happy path completes",
+                "body": {
+                    "given": f"an authorised {actor}",
+                    "when": f"they {req['title'].lower()}",
+                    "then": "the request is completed and recorded in the audit trail",
+                },
+                "section": None,
+                "parent_ref": story_ref,
+                "confidence": 0.6,
+                "sources": src_desc,
+            }
+        )
+        add(
+            {
+                "ref": "ac2",
+                "item_type": "acceptance_criterion",
+                "title": "Unauthorised user is refused",
+                "body": {
+                    "given": "a user without the required role",
+                    "when": "they attempt the action",
+                    "then": "the action is refused and the attempt is logged",
+                },
+                "section": "security",
+                "parent_ref": story_ref,
+                "confidence": 0.7,
+                "sources": src_desc,
+            }
+        )
+    for q in ctx.get("read_questions", []):
+        answer = q.get("accepted_answer")
+        if q.get("status") == "confirmed" and answer:
+            add(
+                {
+                    "ref": f"ans{q['key']}",
+                    "item_type": "business_rule",
+                    "title": f"{answer[:250]}",
+                    "body": {"detail": f"Answer to {q['key']}: {q['text'][:500]}"},
+                    "section": None,
+                    "parent_ref": None,
+                    "confidence": 0.8,
+                    "sources": [
+                        {"source_type": "answer", "reference": f"{q['key']} (confirmed answer)"}
+                    ],
+                }
+            )
+    for d in ctx.get("read_decisions", []):
+        add(
+            {
+                "ref": f"dec{d['key']}",
+                "item_type": "business_rule",
+                "title": d["title"][:300],
+                "body": {"detail": d["decision"][:2000]},
+                "section": None,
+                "parent_ref": None,
+                "confidence": 0.9,
+                "sources": [{"source_type": "decision", "reference": d["key"]}],
+            }
+        )
+    nfrs = [
+        ("security", "Approval actions require MFA step-up", "100% of approval actions"),
+        (
+            "audit",
+            "All state changes are written to an append-only audit trail",
+            "Retained for at least 10 years or per policy",
+        ),
+        ("performance", "Interactive pages respond quickly", "p95 < 2 s at expected peak load"),
+        ("availability", "Service availability during business hours", ">= 99.9% monthly"),
+    ]
+    for n, (cat, title, target) in enumerate(nfrs, start=1):
+        add(
+            {
+                "ref": f"nfr{n}",
+                "item_type": "nfr",
+                "title": title,
+                "body": {"category": cat, "target": target},
+                "section": "nfrs",
+                "parent_ref": None,
+                "confidence": 0.5,
+                "sources": [
+                    {"source_type": "manual", "reference": f"Template {template['code']} defaults"}
+                ],
+            }
+        )
+    add(
+        {
+            "ref": "con1",
+            "item_type": "constraint",
+            "title": "Personal and financial data stays in approved jurisdictions",
+            "body": {
+                "category": "regulatory",
+                "detail": "PDPL / SAMA CSF data residency; "
+                "cross-border transfer only with an approved legal basis.",
+            },
+            "section": "audit_compliance",
+            "parent_ref": None,
+            "confidence": 0.7,
+            "sources": src_desc,
+        }
+    )
+    if template["requirement_type"] in ("payment_workflow", "api_integration"):
+        for n, scenario in enumerate(
+            (
+                "The request is submitted twice (duplicate)",
+                "A downstream system times out mid-processing",
+                "The value exceeds the configured limit",
+            ),
+            start=1,
+        ):
+            add(
+                {
+                    "ref": f"ec{n}",
+                    "item_type": "edge_case",
+                    "title": scenario,
+                    "body": {"scenario": scenario, "expected_behaviour": "To be confirmed"},
+                    "section": "failure_handling",
+                    "parent_ref": None,
+                    "confidence": 0.6,
+                    "sources": src_desc,
+                }
+            )
+    return {"summary": f"{len(items)} draft items generated for review.", "items": items[:80]}
+
+
+# ---------------------------------------------------------------- quality checker
+
+
+def quality(ctx: dict[str, Any]) -> dict[str, Any]:
+    items = [i for i in ctx.get("read_items", []) if i["state"] != "rejected"]
+    template = ctx["read_template"]
+    links = ctx.get("read_trace_links", [])
+    issues: list[dict[str, Any]] = []
+    sections = {s["key"] for s in template["mandatory_sections"]}
+    covered = {
+        i["section"]
+        for i in items
+        if i["section"] and i["state"] in ("stakeholder_confirmed", "approved")
+    }
+    completeness = round(100 * len(covered & sections) / len(sections)) if sections else 100
+    for s in sorted(sections - covered):
+        issues.append(
+            {
+                "severity": "high",
+                "item_key": None,
+                "text": f"No confirmed item covers mandatory section '{s}'",
+            }
+        )
+    text_items = [i for i in items if i["type"] != "acceptance_criterion"]
+    vague = [
+        i
+        for i in items
+        if any(
+            re.search(
+                rf"\b{re.escape(w)}\b",
+                (i["title"] + " " + " ".join(map(str, i["body"].values()))).lower(),
+            )
+            for w in AMBIGUOUS
+        )
+    ]
+    for i in vague:
+        issues.append(
+            {"severity": "medium", "item_key": i["key"], "text": "Contains an ambiguous term"}
+        )
+    clarity = 100 - round(100 * len(vague) / len(items)) if items else 0
+    stories = [i for i in items if i["type"] == "user_story"]
+    criteria = [i for i in items if i["type"] == "acceptance_criterion"]
+    with_ac = {c["parent_id"] for c in criteria}
+    for s in stories:
+        if s["id"] not in with_ac:
+            issues.append(
+                {
+                    "severity": "high",
+                    "item_key": s["key"],
+                    "text": "Story has no acceptance criteria",
+                }
+            )
+    testability = (
+        round(100 * sum(1 for s in stories if s["id"] in with_ac) / len(stories)) if stories else 0
+    )
+    titles = [i["title"].strip().lower() for i in text_items]
+    dupes = {t for t in titles if titles.count(t) > 1}
+    for t in dupes:
+        issues.append(
+            {"severity": "medium", "item_key": None, "text": f"Duplicate item: '{t[:80]}'"}
+        )
+    consistency = 100 - min(100, 20 * len(dupes))
+    linked = {
+        link["from_item_id"]
+        for link in links
+        if link["target_kind"] in ("test_case", "external_issue")
+    }
+    traceability = (
+        round(100 * sum(1 for c in criteria if c["id"] in linked) / len(criteria))
+        if criteria
+        else 0
+    )
+    unconfirmed = [i for i in items if i["state"] in ("ai_suggestion", "draft")]
+    for i in unconfirmed:
+        issues.append(
+            {
+                "severity": "medium",
+                "item_key": i["key"],
+                "text": "Not yet confirmed by a stakeholder",
+            }
+        )
+    confirmation = 100 - round(100 * len(unconfirmed) / len(items)) if items else 0
+    dims = {
+        "completeness": completeness,
+        "clarity": clarity,
+        "testability": testability,
+        "consistency": consistency,
+        "traceability": traceability,
+        "confirmation": confirmation,
+    }
+    weights = {
+        "completeness": 25,
+        "clarity": 15,
+        "testability": 20,
+        "consistency": 10,
+        "traceability": 10,
+        "confirmation": 20,
+    }
+    overall = round(sum(dims[k] * w for k, w in weights.items()) / 100)
+    stories_ok = sum(1 for s in stories if s["id"] in with_ac)
+    criteria_ok = sum(1 for c in criteria if c["id"] in linked)
+    comments = {
+        "completeness": f"{len(covered & sections)}/{len(sections)} mandatory sections confirmed",
+        "clarity": f"{len(vague)} items with ambiguous terms",
+        "testability": f"{stories_ok}/{len(stories)} stories have criteria",
+        "consistency": f"{len(dupes)} duplicates",
+        "traceability": f"{criteria_ok}/{len(criteria)} criteria linked to tests",
+        "confirmation": f"{len(unconfirmed)} items awaiting confirmation",
+    }
+    return {
+        "summary": f"Quality score {overall} (template minimum {template['min_quality_score']}).",
+        "overall_score": overall,
+        "dimensions": [{"name": k, "score": v, "comment": comments[k]} for k, v in dims.items()],
+        "issues": issues[:60],
+    }
