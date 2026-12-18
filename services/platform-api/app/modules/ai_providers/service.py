@@ -32,6 +32,7 @@ TASKS = (
     "requirement_generation",
     "quality_check",
     "document_extraction",
+    "answer_synthesis",
 )
 
 

@@ -139,8 +139,17 @@ export const endpoints = {
   comments: (id: string, entityType: string, entityId: string) =>
     get<Comment[]>(`${r(id)}/comments`, { entity_type: entityType, entity_id: entityId }),
   addComment: (id: string, body: Record<string, unknown>) => post<Comment>(`${r(id)}/comments`, body),
-  confirmAnswer: (id: string, qid: string, answerId: string) =>
-    post(`${r(id)}/questions/${qid}/confirm`, { answer_id: answerId }),
+  /** The assignee is done answering: the question goes to the requirement owner for review. */
+  sendQuestionForReview: (id: string, qid: string) => post<Question>(`${r(id)}/questions/${qid}/send-for-review`),
+  /** Requirement owner: AI draft of the final answer from the answers, replies and discussion. */
+  draftFinalAnswer: (id: string, qid: string) =>
+    post<Question>(`${r(id)}/questions/${qid}/final-answer/draft`),
+  /** Reviewers add their input to the AI draft. */
+  editFinalDraft: (id: string, qid: string, finalAnswer: string) =>
+    patch<Question>(`${r(id)}/questions/${qid}/final-answer/draft`, { final_answer: finalAnswer }),
+  /** Requirement owner: confirm the whole question with the (edited) AI draft. */
+  confirmQuestion: (id: string, qid: string, finalAnswer: string) =>
+    post<Question>(`${r(id)}/questions/${qid}/confirm-question`, { final_answer: finalAnswer }),
 
   agents: () => get<AgentInfo[]>('/agents'),
   runAgent: (id: string, agentKey: string) => post<AgentRun>(`${r(id)}/agent-runs`, { agent_key: agentKey }),

@@ -132,13 +132,49 @@ class QuestionOut(BaseModel):
     reminder_count: int
     escalated_at: datetime | None
     close_reason: str | None
+    final_draft: str | None = None
+    final_draft_open_points: list[str] = Field(default_factory=list)
+    final_draft_contradictions: list[str] = Field(default_factory=list)
+    final_draft_model: str | None = None
+    final_draft_at: datetime | None = None
+    final_answer: str | None = None
+    final_answer_ai_drafted: bool | None = None
+    final_confirmed_at: datetime | None = None
     created_at: datetime
     is_overdue: bool = False
     answers: list[AnswerOut] = Field(default_factory=list)
 
 
-class ConfirmAnswerIn(_In):
-    answer_id: UUID
+Point = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class FinalAnswerAI(BaseModel):
+    """What the AI must return when drafting a final answer (validated before use)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    final_answer: str = Field(
+        max_length=5000,
+        description="One combined answer; empty when the inputs contradict each other",
+    )
+    open_points: list[Point] = Field(
+        max_length=10, description="What is still unclear or needs a follow-up before confirming"
+    )
+    contradictions: list[Point] = Field(
+        max_length=10, description="Where the inputs disagree; never resolved by the AI"
+    )
+
+
+class FinalDraftEdit(_In):
+    """A reviewer's edit of the AI draft (their input added to it)."""
+
+    final_answer: Text
+
+
+class ConfirmQuestionIn(_In):
+    """The requirement owner confirms the draft, optionally with a last edit."""
+
+    final_answer: Text | None = None
 
 
 class CloseIn(_In):
@@ -197,7 +233,7 @@ class DecisionOut(BaseModel):
 
 
 class CommentIn(_In):
-    entity_type: Literal["requirement", "item", "question", "conflict"] = "requirement"
+    entity_type: Literal["requirement", "item", "question", "answer", "conflict"] = "requirement"
     entity_id: UUID | None = None
     parent_id: UUID | None = None
     body: Text

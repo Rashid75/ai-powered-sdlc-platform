@@ -24,7 +24,7 @@ import { QuestionPage } from './QuestionPage';
 
 const COLUMNS: [string, string, (q: Question) => boolean][] = [
   ['open', 'Open', (q) => q.status === 'open'],
-  ['answered', 'Answered · needs BA check', (q) => q.status === 'answered'],
+  ['answered', 'In review · owner confirms', (q) => q.status === 'answered'],
   ['confirmed', 'Confirmed', (q) => q.status === 'confirmed' || q.status === 'closed'],
 ];
 

@@ -21,11 +21,12 @@ from app.modules.stakeholders.schemas import (
     CommentEdit,
     CommentIn,
     CommentOut,
-    ConfirmAnswerIn,
+    ConfirmQuestionIn,
     ConflictIn,
     ConflictOut,
     DecisionIn,
     DecisionOut,
+    FinalDraftEdit,
     QuestionCreate,
     QuestionOut,
     QuestionUpdate,
@@ -245,15 +246,49 @@ def answer(
     )
 
 
-@router.post(f"{R}/questions/{{question_id}}/confirm")
-def confirm(
+@router.post(f"{R}/questions/{{question_id}}/send-for-review")
+def send_for_review(
+    requirement_id: UUID, question_id: UUID, actor: CurrentActor, session: DbSession
+) -> QuestionOut:
+    q = service.send_for_review(session, actor, requirement_id, question_id)
+    return _questions_out(session, [q])[0]
+
+
+@router.post(f"{R}/questions/{{question_id}}/final-answer/draft")
+def draft_final_answer(
     requirement_id: UUID,
     question_id: UUID,
-    data: ConfirmAnswerIn,
+    actor: CurrentActor,
+    session: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> QuestionOut:
+    """AI draft of the final answer from the answers, replies and discussion, kept on the
+    question for reviewers to edit and the requirement owner to confirm."""
+    q = service.draft_final_answer(session, settings, actor, requirement_id, question_id)
+    return _questions_out(session, [q])[0]
+
+
+@router.patch(f"{R}/questions/{{question_id}}/final-answer/draft")
+def edit_final_draft(
+    requirement_id: UUID,
+    question_id: UUID,
+    data: FinalDraftEdit,
     actor: CurrentActor,
     session: DbSession,
 ) -> QuestionOut:
-    q = service.confirm_answer(session, actor, requirement_id, question_id, data.answer_id)
+    q = service.edit_final_draft(session, actor, requirement_id, question_id, data.final_answer)
+    return _questions_out(session, [q])[0]
+
+
+@router.post(f"{R}/questions/{{question_id}}/confirm-question")
+def confirm_question(
+    requirement_id: UUID,
+    question_id: UUID,
+    data: ConfirmQuestionIn,
+    actor: CurrentActor,
+    session: DbSession,
+) -> QuestionOut:
+    q = service.confirm_question(session, actor, requirement_id, question_id, data.final_answer)
     return _questions_out(session, [q])[0]
 
 

@@ -137,6 +137,16 @@ export interface Question {
   origin: string;
   is_overdue: boolean;
   answers: Answer[];
+  /** The AI draft of the final answer: reviewers edit it, the requirement owner confirms it. */
+  final_draft?: string | null;
+  final_draft_open_points?: string[];
+  final_draft_contradictions?: string[];
+  final_draft_model?: string | null;
+  final_draft_at?: string | null;
+  /** The confirmed answer later stages use. */
+  final_answer?: string | null;
+  final_answer_ai_drafted?: boolean | null;
+  final_confirmed_at?: string | null;
 }
 
 export interface Assignment {

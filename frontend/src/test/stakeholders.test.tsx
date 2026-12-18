@@ -154,7 +154,7 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
 
     expect(await screen.findByText('2 of 3 answered')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Open' })).getByText('Overdue')).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: 'Answered · needs BA check' })).getByText('Q-02')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'In review · owner confirms' })).getByText('Q-02')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: 'Confirmed' })).getByText('Q-03')).toBeInTheDocument();
     // Workshops need calendar integration: shown, not usable, and not needed to continue.
     expect(screen.getByRole('button', { name: 'Schedule workshop' })).toBeDisabled();
@@ -187,19 +187,123 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     expect(within(screen.getByRole('tablist', { name: 'Requirement stages' })).getByRole('tab', { name: 'Consolidate' })).toBeDisabled();
   });
 
-  it('lets the analyst confirm an answer on the question page', async () => {
-    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']);
+  it('lets the requirement owner ask the AI for a draft of a question sent for review', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']); // Bilal owns the requirement
     vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q2', 'Q-02', 'answered', {
       answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Above SAR 50,000.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
     })]);
-    const confirm = vi.spyOn(endpoints, 'confirmAnswer').mockResolvedValue({});
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const draft = vi.spyOn(endpoints, 'draftFinalAnswer').mockResolvedValue({} as never);
     const user = userEvent.setup();
     renderApp('/requirements/r1?tab=discovery&q=q2');
 
-    expect(await screen.findByText('Needed for the limits section.', { exact: false })).toBeInTheDocument();
-    expect(screen.getByText('Drafted by AI, sent by a person')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Confirm answer' }));
-    expect(confirm).toHaveBeenCalledWith('r1', 'q2', 'a1');
+    expect(await screen.findByText('Drafted by AI, sent by a person')).toBeInTheDocument();
+    // No writing it yourself and no per-answer confirm: one button asks the AI.
+    expect(screen.queryByRole('textbox', { name: 'AI draft' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm answer' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen for Sam Secure' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Draft final answer with AI' }));
+    expect(draft).toHaveBeenCalledWith('r1', 'q2');
+  });
+
+  it('lets the requirement owner edit the AI draft and confirm the question', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q2', 'Q-02', 'answered', {
+      answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Above SAR 50,000.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
+      final_draft: 'A second approver above SAR 50,000.', final_draft_open_points: ['Is the limit per day or per payment?'],
+      final_draft_contradictions: [], final_draft_model: 'gemini-3.5-flash-lite', final_draft_at: '2026-12-18T10:00:00Z',
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const confirm = vi.spyOn(endpoints, 'confirmQuestion').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q2');
+
+    expect(await screen.findByText('Is the limit per day or per payment?')).toBeInTheDocument();
+    const box = screen.getByRole('textbox', { name: 'AI draft' });
+    expect(box).toHaveValue('A second approver above SAR 50,000.');
+    expect(screen.getByRole('button', { name: 'Draft again with AI' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen for Sam Secure' })).toBeInTheDocument();
+    await user.clear(box);
+    await user.type(box, 'A second approver above SAR 50,000 per payment.');
+    await user.click(screen.getByRole('button', { name: 'Confirm question' }));
+    expect(confirm).toHaveBeenCalledWith('r1', 'q2', 'A second approver above SAR 50,000 per payment.');
+  });
+
+  it('lets other reviewers add their input to the draft but not draft, reopen or confirm', async () => {
+    signIn(me('u-pm', 'Priya Manager'), ['stakeholder.manage']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q2', 'Q-02', 'answered', {
+      answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Above SAR 50,000.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
+      final_draft: 'A second approver above SAR 50,000.', final_draft_model: 'gemini-3.5-flash-lite',
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const save = vi.spyOn(endpoints, 'editFinalDraft').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q2');
+
+    const box = await screen.findByRole('textbox', { name: 'AI draft' });
+    for (const name of ['Confirm question', 'Draft again with AI', 'Reopen for Sam Secure']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    await user.type(box, ' Weekends included.');
+    await user.click(screen.getByRole('button', { name: 'Save my input' }));
+    expect(save).toHaveBeenCalledWith('r1', 'q2', 'A second approver above SAR 50,000. Weekends included.');
+  });
+
+  it('lets the assignee send their answers for review', async () => {
+    signIn(me('u-sec', 'Sam Secure'), ['question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open', {
+      answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Above SAR 50,000.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const send = vi.spyOn(endpoints, 'sendQuestionForReview').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q1');
+
+    // They can still add more before sending.
+    expect(await screen.findByRole('button', { name: 'Submit answer' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send for review' }));
+    expect(send).toHaveBeenCalledWith('r1', 'q1');
+  });
+
+  it('lets any member reply to an answer', async () => {
+    signIn(me('u-qa', 'Quinn Tester'), ['question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q2', 'Q-02', 'answered', {
+      answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Above SAR 50,000.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const add = vi.spyOn(endpoints, 'addComment').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q2');
+
+    await user.click(await screen.findByRole('button', { name: 'Reply' }));
+    await user.type(screen.getByRole('textbox', { name: 'Reply to Sam Secure' }), 'Per day or per payment?');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(add).toHaveBeenCalledWith('r1', { entity_type: 'answer', entity_id: 'a1', body: 'Per day or per payment?' });
+    // Not an editor: no final-answer step.
+    expect(screen.queryByRole('button', { name: 'Confirm question' })).not.toBeInTheDocument();
+  });
+
+  it('does not let anyone but the assignee answer, even the analyst', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open')]);
+    renderApp('/requirements/r1?tab=discovery&q=q1');
+
+    expect(await screen.findByText(/Only Sam Secure can answer this question/)).toBeInTheDocument();
+    expect(screen.getByText(/or reassign the question to someone else/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Submit answer' })).not.toBeInTheDocument();
+    // Bilal owns the requirement, so he may hand the question to someone else.
+    expect(screen.getByRole('button', { name: 'Reassign' })).toBeInTheDocument();
+  });
+
+  it('lets only the requirement owner reassign a sent question', async () => {
+    signIn(me('u-pm', 'Priya Manager'), ['stakeholder.manage', 'question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open')]);
+    renderApp('/requirements/r1?tab=discovery&q=q1');
+
+    expect(await screen.findByText(/Only Sam Secure can answer this question/)).toBeInTheDocument();
+    expect(screen.queryByText(/or reassign the question/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Give 3 more days' })).not.toBeInTheDocument();
   });
 
   it('shows the question owner the answer box but not management actions', async () => {

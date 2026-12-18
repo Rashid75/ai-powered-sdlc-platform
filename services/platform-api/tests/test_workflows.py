@@ -336,8 +336,11 @@ def test_report_missing_requirement(db_client: TestClient, ready_req: Any) -> No
     qurl = f"{base}/questions/{raised[0]['id']}"
     ans = db_client.post(f"{qurl}/answers", headers=PO, json={"body": "Held to the next run"})
     assert ans.status_code in (200, 201), ans.text
+    assert db_client.post(f"{qurl}/send-for-review", headers=PO).status_code == 200
     assert db_client.post(f"{base}/transitions", headers=BA, json=move).status_code == 409
-    ok = db_client.post(f"{qurl}/confirm", headers=BA, json={"answer_id": ans.json()["id"]})
+    # The AI drafts the final answer; the requirement owner (the BA here) confirms it.
+    assert db_client.post(f"{qurl}/final-answer/draft", headers=BA).status_code == 200
+    ok = db_client.post(f"{qurl}/confirm-question", headers=BA, json={})
     assert ok.status_code == 200, ok.text
     r = db_client.post(f"{base}/transitions", headers=BA, json=move)
     assert r.status_code == 200, r.text

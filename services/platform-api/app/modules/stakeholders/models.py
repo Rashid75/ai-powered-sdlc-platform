@@ -83,6 +83,24 @@ class Question(AuditedEntity, Base):
     last_reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     close_reason: Mapped[str | None] = mapped_column(Text)
+    # The AI draft of the final answer, built from the answers, their replies and the
+    # discussion; reviewers edit it, the requirement owner confirms it.
+    final_draft: Mapped[str | None] = mapped_column(Text)
+    final_draft_open_points: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
+    final_draft_contradictions: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
+    final_draft_model: Mapped[str | None] = mapped_column(String(100))
+    final_draft_by: Mapped[UUID | None] = _uuid(nullable=True)
+    final_draft_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    final_draft_edited_by: Mapped[UUID | None] = _uuid(nullable=True)
+    # The one confirmed answer later stages use.
+    final_answer: Mapped[str | None] = mapped_column(Text)
+    final_answer_ai_drafted: Mapped[bool | None] = mapped_column(Boolean)
+    final_confirmed_by: Mapped[UUID | None] = _uuid(nullable=True)
+    final_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Answer(AuditedEntity, Base):
@@ -148,7 +166,8 @@ class Comment(AuditedEntity, Base):
     __tablename__ = "comments"
     __table_args__ = (
         CheckConstraint(
-            "entity_type IN ('requirement', 'item', 'question', 'conflict')", name="entity_type"
+            "entity_type IN ('requirement', 'item', 'question', 'answer', 'conflict')",
+            name="entity_type",
         ),
         {"schema": SCHEMA},
     )
