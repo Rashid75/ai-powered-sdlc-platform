@@ -17,6 +17,7 @@ Task = Literal[
     "quality_check",
     "document_extraction",
     "answer_synthesis",
+    "answer_assist",
 ]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
 

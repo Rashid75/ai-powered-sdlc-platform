@@ -400,7 +400,7 @@ def test_ai_drafts_reviewers_edit_and_the_owner_confirms(
     # Only the requirement owner (the BA who created it) confirms.
     refused = db_client.post(f"{url}/confirm-question", headers=po, json={})
     assert refused.status_code == 403
-    assert "Only the requirement owner" in refused.text
+    assert "Only the person who confirms" in refused.text
     final = {"final_answer": "SAR 50,000 per user per day, weekends included"}
     ok = db_client.post(f"{url}/confirm-question", headers=BA, json=final)
     assert ok.status_code == 200, ok.text
@@ -411,8 +411,9 @@ def test_ai_drafts_reviewers_edit_and_the_owner_confirms(
     used = stakeholders.questions_with_answers(db_session, UUID(req["id"]))
     assert [x.accepted_answer for x in used if x.key == q["key"]] == [final["final_answer"]]
     # Only the owner reopens; reopening clears the final answer and the draft.
-    assert db_client.post(f"{url}/reopen", headers=po).status_code == 403
-    reopened = db_client.post(f"{url}/reopen", headers=BA).json()
+    why = {"reason": "Say whether the limit is per payment"}
+    assert db_client.post(f"{url}/reopen", headers=po, json=why).status_code == 403
+    reopened = db_client.post(f"{url}/reopen", headers=BA, json=why).json()
     assert (reopened["status"], reopened["final_answer"], reopened["final_draft"]) == (
         "open",
         None,
@@ -444,5 +445,69 @@ def test_the_assignee_sends_for_review_and_the_owner_can_reopen(
     # In review: no more answers until the owner reopens it for the assignee.
     late = {"body": "One more thing"}
     assert db_client.post(f"{url}/answers", headers=po, json=late).status_code == 409
-    assert db_client.post(f"{url}/reopen", headers=BA).json()["status"] == "open"
+    # Reopening needs a reason; the assignee sees it and it stays in the discussion.
+    assert db_client.post(f"{url}/reopen", headers=BA, json={}).status_code == 422
+    why = {"reason": "Is it per user or per account?"}
+    assert db_client.post(f"{url}/reopen", headers=BA, json=why).json()["status"] == "open"
+    told = [n for n in _unread(db_client, "po@example.test") if "reopened" in n["title"]]
+    assert [n["body"] for n in told] == ["Is it per user or per account?"]
+    # It goes into the reopen history, not the discussion.
+    thread = db_client.get(
+        f"/api/v1/requirements/{req['id']}/comments",
+        headers=BA,
+        params={"entity_type": "question", "entity_id": q["id"]},
+    ).json()
+    assert thread == []
+    history = db_client.get(base, headers=BA).json()[0]["reopens"]
+    assert [(r["reason"], r["from_status"]) for r in history] == [
+        ("Is it per user or per account?", "answered")
+    ]
+    assert history[0]["by_name"]
     assert db_client.post(f"{url}/answers", headers=po, json=late).status_code == 201
+
+
+def test_the_assignee_gets_ai_help_writing_an_answer(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    q = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["po"])}
+    ).json()
+    db_client.post(f"{base}/send", headers=BA, json={"question_ids": [q["id"]]})
+    url, po = f"{base}/{q['id']}", as_user("po@example.test")
+    # Only the assignee asks for help.
+    assert db_client.post(f"{url}/answers/assist", headers=BA, json={}).status_code == 403
+    # With no route for the task, the offline fallback keeps their notes...
+    notes = db_client.post(f"{url}/answers/assist", headers=po, json={"notes": "SAR 50,000"})
+    assert notes.json()["answer"] == "SAR 50,000"
+    # ...or, from nothing, leaves a gap for them to fill.
+    blank = db_client.post(f"{url}/answers/assist", headers=po, json={}).json()
+    assert "[confirm:" in blank["answer"]
+    assert blank["needs_your_input"]
+    # A gap left in the text cannot be submitted.
+    gap = {"body": blank["answer"], "ai_assisted": True}
+    assert db_client.post(f"{url}/answers", headers=po, json=gap).status_code == 422
+    done = {"body": "SAR 50,000 per day", "ai_assisted": True}
+    assert db_client.post(f"{url}/answers", headers=po, json=done).json()["ai_assisted"] is True
+
+
+def test_the_owner_never_confirms_their_own_answer(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    # The BA owns the requirement here and is also the one asked; the question was sent by the
+    # PM, so the PM confirms instead.
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    pm = as_user("pm@example.test")
+    q = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["ba"])}
+    ).json()
+    sent = db_client.post(f"{base}/send", headers=pm, json={"question_ids": [q["id"]]})
+    assert sent.status_code == 200, sent.text
+    url = f"{base}/{q['id']}"
+    db_client.post(f"{url}/answers", headers=BA, json={"body": "SAR 50,000"})
+    db_client.post(f"{url}/send-for-review", headers=BA)
+    assert db_client.get(base, headers=BA).json()[0]["confirmer_id"] == str(team["pm"])
+    assert db_client.post(f"{url}/final-answer/draft", headers=BA).status_code == 403
+    assert db_client.post(f"{url}/final-answer/draft", headers=pm).status_code == 200
+    assert db_client.post(f"{url}/confirm-question", headers=BA, json={}).status_code == 403
+    assert db_client.post(f"{url}/confirm-question", headers=pm, json={}).status_code == 200

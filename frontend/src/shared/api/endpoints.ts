@@ -8,6 +8,7 @@ import type {
   AIUsage,
   AgentRun,
   AnalysisView,
+  AnswerAssist,
   Assignment,
   Comment,
   Conflict,
@@ -129,9 +130,14 @@ export const endpoints = {
   updateQuestion: (id: string, qid: string, body: Record<string, unknown>) =>
     patch<Question>(`${r(id)}/questions/${qid}`, body),
   sendQuestions: (id: string, ids: string[]) => post(`${r(id)}/questions/send`, { question_ids: ids }),
-  answer: (id: string, qid: string, body: string, selectedOption?: string) =>
-    post(`${r(id)}/questions/${qid}/answers`, { body, selected_option: selectedOption || undefined }),
-  reopenQuestion: (id: string, qid: string) => post(`${r(id)}/questions/${qid}/reopen`),
+  answer: (id: string, qid: string, body: string, selectedOption?: string, aiAssisted = false) =>
+    post(`${r(id)}/questions/${qid}/answers`, { body, selected_option: selectedOption || undefined, ai_assisted: aiAssisted }),
+  /** Assignee: an AI draft of their answer from their notes and the requirement (not saved). */
+  assistAnswer: (id: string, qid: string, notes: string) =>
+    post<AnswerAssist>(`${r(id)}/questions/${qid}/answers/assist`, { notes }),
+  /** Requirement owner: send a question back to its assignee, saying why. */
+  reopenQuestion: (id: string, qid: string, reason: string) =>
+    post<Question>(`${r(id)}/questions/${qid}/reopen`, { reason }),
   conflicts: (id: string) => get<Conflict[]>(`${r(id)}/conflicts`),
   createConflict: (id: string, body: Record<string, unknown>) => post<Conflict>(`${r(id)}/conflicts`, body),
   decisions: (id: string) => get<Decision[]>(`${r(id)}/decisions`),

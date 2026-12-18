@@ -3,7 +3,9 @@ import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import CircularProgress from '@mui/material/CircularProgress';
 import Grid from '@mui/material/Grid';
+import LinearProgress from '@mui/material/LinearProgress';
 import MenuItem from '@mui/material/MenuItem';
 import Radio from '@mui/material/Radio';
 import RadioGroup from '@mui/material/RadioGroup';
@@ -14,7 +16,7 @@ import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { endpoints } from '../../../shared/api/endpoints';
-import type { Answer, Question } from '../../../shared/api/types';
+import type { Answer, AnswerAssist, Question } from '../../../shared/api/types';
 import { useApi } from '../../../shared/api/useApi';
 import { ActionError, Empty, Section, StatusChip } from '../../../shared/ui/common';
 import { humanize } from '../../../shared/ui/format';
@@ -23,25 +25,60 @@ import { useSession } from '../../session/useSession';
 import type { TabProps } from '../shared';
 import { ComingLater, Facts } from './parts';
 
+/** Gaps the AI leaves where only the person knows the fact. */
+const GAP = /\[\s*confirm\b[^\]]*\]/gi;
+
 function AnswerForm({ q, reqId, onDone }: { q: Question; reqId: string; onDone: () => void }) {
   const [option, setOption] = useState('');
   const [body, setBody] = useState('');
+  const [assist, setAssist] = useState<AnswerAssist | null>(null);
+  const [helping, setHelping] = useState(false);
   const action = useAction();
   const options = q.options ?? [];
+  const gaps = body.match(GAP) ?? [];
+  // What the person typed so far is their notes; the AI drafts from those and the requirement.
+  const help = () => {
+    setHelping(true);
+    void action.run(async () => {
+      try {
+        const draft = await endpoints.assistAnswer(reqId, q.id, body.trim());
+        setAssist(draft);
+        setBody(draft.answer);
+      } finally {
+        setHelping(false);
+      }
+    });
+  };
   return (
     <Section title="Your answer">
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+        Type rough notes, or nothing, and let the AI write a draft. It leaves gaps marked [confirm: …] for facts only you know.
+      </Typography>
       {options.length > 0 && (
         <RadioGroup value={option} onChange={(e) => setOption(e.target.value)} aria-label="Answer options">
           {options.map((o) => <FormControlLabel key={o} value={o} control={<Radio />} label={o} />)}
         </RadioGroup>
       )}
+      {helping && <LinearProgress aria-label="AI is drafting your answer" sx={{ mt: 1 }} />}
       <TextField fullWidth multiline minRows={3} label={options.length ? 'Details' : 'Answer'} value={body}
-        onChange={(e) => setBody(e.target.value)} sx={{ mt: 1 }} />
+        onChange={(e) => setBody(e.target.value)} sx={{ mt: 1 }} disabled={helping}
+        helperText={assist ? `Drafted by AI (${assist.model_id}). Check every word: it is submitted as your answer.` : undefined} />
+      {gaps.length > 0 && (
+        <Alert severity="warning" sx={{ mt: 1 }}>
+          <strong>Fill in {gaps.length === 1 ? 'this gap' : `these ${gaps.length} gaps`}</strong> with the real answer before submitting:
+          <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>{gaps.map((g, i) => <li key={`${g}-${i}`}>{g}</li>)}</ul>
+        </Alert>
+      )}
       <ActionError error={action.error} />
-      <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+      <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: 'center', flexWrap: 'wrap', rowGap: 1 }}>
+        <Button variant="outlined" disabled={action.busy} onClick={help}
+          startIcon={helping ? <CircularProgress size={16} color="inherit" /> : undefined}>
+          {helping ? 'Writing…' : assist ? 'Rewrite with AI' : 'Help me write with AI'}
+        </Button>
         <ComingLater label="Attach evidence" />
-        <Button variant="contained" sx={{ ml: 'auto' }} disabled={action.busy || body.trim().length === 0}
-          onClick={() => void action.run(() => endpoints.answer(reqId, q.id, body.trim(), option), () => { setBody(''); setOption(''); onDone(); })}>
+        <Button variant="contained" sx={{ ml: 'auto' }} disabled={action.busy || body.trim().length === 0 || gaps.length > 0}
+          onClick={() => void action.run(() => endpoints.answer(reqId, q.id, body.trim(), option, assist !== null),
+            () => { setBody(''); setOption(''); setAssist(null); onDone(); })}>
           Submit answer
         </Button>
       </Stack>
@@ -115,32 +152,111 @@ function AnswerReplies({ answer, reqId }: { answer: Answer; reqId: string }) {
   );
 }
 
+/** Each time the owner sent the question back, and why. The latest reason stands out: it is
+ * what the assignee needs to act on. */
+function ReopenHistory({ q, isAssignee }: { q: Question; isAssignee: boolean }) {
+  const reopens = q.reopens ?? [];
+  const [latest, ...older] = reopens;
+  if (!latest) return null;
+  const when = (at: string) => new Date(at).toLocaleString();
+  const from = (s: string | null) => (s === 'confirmed' ? ' after it was confirmed' : s === 'answered' ? ' from review' : '');
+  return (
+    <Section title={`Reopen history · ${reopens.length}`}>
+      <Alert severity="warning" icon={false} variant={q.status === 'open' ? 'standard' : 'outlined'} aria-label="Latest reopen">
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+          {isAssignee && q.status === 'open' ? 'Sent back to you' : 'Reopened'} by {latest.by_name ?? 'the requirement owner'}{from(latest.from_status)}
+        </Typography>
+        <Typography variant="caption" color="text.secondary">{when(latest.created_at)}</Typography>
+        <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mt: 0.5 }}>{latest.reason}</Typography>
+      </Alert>
+      {older.length > 0 && (
+        <Stack spacing={1} divider={<Divider flexItem />} sx={{ mt: 1.5 }}>
+          {older.map((r) => (
+            <div key={r.created_at}>
+              <Typography variant="caption" color="text.secondary">
+                {r.by_name ?? 'The requirement owner'}{from(r.from_status)} · {when(r.created_at)}
+              </Typography>
+              <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{r.reason}</Typography>
+            </div>
+          ))}
+        </Stack>
+      )}
+    </Section>
+  );
+}
+
+/** The requirement owner sends a question back to its assignee and says why: the reason is
+ * shown to the assignee and kept in the question's discussion. */
+function ReopenForm({ q, reqId, refresh, onCancel }: { q: Question; reqId: string; refresh: () => void; onCancel: () => void }) {
+  const [reason, setReason] = useState('');
+  const action = useAction();
+  return (
+    <Stack spacing={1} sx={{ width: '100%', mt: 1.5 }}>
+      <TextField fullWidth multiline minRows={2} autoFocus label="Why reopen?" value={reason} onChange={(e) => setReason(e.target.value)}
+        helperText={`${q.owner_name ?? 'The assignee'} sees this at the top of the question, in its reopen history.`} />
+      <ActionError error={action.error} />
+      <Stack direction="row" spacing={1}>
+        <Button variant="contained" color="warning" disabled={action.busy || reason.trim().length < 3}
+          onClick={() => void action.run(() => endpoints.reopenQuestion(reqId, q.id, reason.trim()), refresh)}>
+          Reopen
+        </Button>
+        <Button disabled={action.busy} onClick={onCancel}>Cancel</Button>
+      </Stack>
+    </Stack>
+  );
+}
+
+/** A standalone Reopen button that opens the reason form in its place. */
+function ReopenButton({ q, reqId, label, refresh }: { q: Question; reqId: string; label: string; refresh: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (open) return <ReopenForm q={q} reqId={reqId} refresh={refresh} onCancel={() => setOpen(false)} />;
+  return <Button size="small" sx={{ mt: 1, alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>{label}</Button>;
+}
+
 /** Review: the requirement owner asks the AI to draft the final answer from the answers,
  * replies and discussion; reviewers add their input to the draft; the owner confirms the whole
  * question, or reopens it for the assignee when the draft shows it is not good enough. */
-function FinalAnswer({ q, req, isOwner, refresh }: { q: Question; req: TabProps['req']; isOwner: boolean; refresh: () => void }) {
+function FinalAnswer({ q, req, isConfirmer, refresh }: { q: Question; req: TabProps['req']; isConfirmer: boolean; refresh: () => void }) {
   const [text, setText] = useState(q.final_draft ?? '');
   const action = useAction();
-  const owner = req.owner_name ?? 'The requirement owner';
+  const owner = q.confirmer_name ?? req.owner_name ?? 'The requirement owner';
   const assignee = q.owner_name ?? 'the assignee';
-  const draft = () => void action.run(() => endpoints.draftFinalAnswer(req.id, q.id), refresh);
-  const reopen = (
-    <Button disabled={action.busy} onClick={() => void action.run(() => endpoints.reopenQuestion(req.id, q.id), refresh)}>
-      Reopen for {assignee}
-    </Button>
+  // Track drafting on its own so only the AI step shows the loader.
+  const [drafting, setDrafting] = useState(false);
+  const draft = () => {
+    setDrafting(true);
+    void action.run(() => endpoints.draftFinalAnswer(req.id, q.id).finally(() => setDrafting(false)), refresh);
+  };
+  const spinner = drafting ? <CircularProgress size={16} color="inherit" /> : undefined;
+  const draftingNote = drafting && (
+    <Stack spacing={0.75} sx={{ mb: 1.5 }} role="status">
+      <LinearProgress aria-label="AI is drafting the final answer" />
+      <Typography variant="body2" color="text.secondary">
+        The AI is combining the answers, replies and discussion. This can take a few seconds.
+      </Typography>
+    </Stack>
   );
+  // While the owner writes the reason, the form takes the place of the action buttons.
+  const [reopening, setReopening] = useState(false);
+  const reopen = <Button disabled={action.busy} onClick={() => setReopening(true)}>Reopen for {assignee}</Button>;
+  const reopenForm = <ReopenForm q={q} reqId={req.id} refresh={refresh} onCancel={() => setReopening(false)} />;
   if (q.final_draft == null) {
     return (
       <Section title="Final answer">
-        {isOwner ? (
+        {isConfirmer ? (
           <>
+            {draftingNote}
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
               {assignee} sent this for review. The AI combines the answers, replies and discussion into one final answer for you to check.
             </Typography>
-            <Stack direction="row" spacing={1}>
-              <Button variant="contained" disabled={action.busy} onClick={draft}>Draft final answer with AI</Button>
-              {reopen}
-            </Stack>
+            {reopening ? reopenForm : (
+              <Stack direction="row" spacing={1}>
+                <Button variant="contained" disabled={action.busy} onClick={draft} startIcon={spinner}>
+                  {drafting ? 'Drafting…' : 'Draft final answer with AI'}
+                </Button>
+                {reopen}
+              </Stack>
+            )}
           </>
         ) : (
           <Typography variant="body2" color="text.secondary">Waiting for {owner} to ask the AI for a draft of the final answer.</Typography>
@@ -154,6 +270,7 @@ function FinalAnswer({ q, req, isOwner, refresh }: { q: Question; req: TabProps[
   const changed = text.trim() !== (q.final_draft ?? '').trim();
   return (
     <Section title="Final answer">
+      {draftingNote}
       {contradictions.length > 0 && (
         <Alert severity="error" sx={{ mb: 1.5 }}>
           <strong>The inputs disagree</strong>, so the AI did not combine them:
@@ -167,24 +284,30 @@ function FinalAnswer({ q, req, isOwner, refresh }: { q: Question; req: TabProps[
         </Alert>
       )}
       <TextField fullWidth multiline minRows={3} label="AI draft" value={text} onChange={(e) => setText(e.target.value)}
-        helperText={`Drafted by AI (${q.final_draft_model ?? 'model'}). Add your input by editing it; ${isOwner ? 'you confirm it' : `${owner} confirms it`}, not the AI.`} />
+        helperText={`Drafted by AI (${q.final_draft_model ?? 'model'}). Add your input by editing it; ${isConfirmer ? 'you confirm it' : `${owner} confirms it`}, not the AI.`} />
       <ActionError error={action.error} />
-      <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
-        {!isOwner && (
+      {reopening ? reopenForm : (
+      <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: 'center' }}>
+        {!isConfirmer && (
           <Button variant="outlined" disabled={action.busy || !changed || !text.trim()}
             onClick={() => void action.run(() => endpoints.editFinalDraft(req.id, q.id, text.trim()), refresh)}>
             Save my input
           </Button>
         )}
-        {isOwner && <Button variant="outlined" disabled={action.busy} onClick={draft}>Draft again with AI</Button>}
-        {isOwner && reopen}
-        {isOwner && (
+        {isConfirmer && (
+          <Button variant="outlined" disabled={action.busy} onClick={draft} startIcon={spinner}>
+            {drafting ? 'Drafting…' : 'Draft again with AI'}
+          </Button>
+        )}
+        {isConfirmer && reopen}
+        {isConfirmer && (
           <Button variant="contained" sx={{ ml: 'auto' }} disabled={action.busy || !text.trim()}
             onClick={() => void action.run(() => endpoints.confirmQuestion(req.id, q.id, text.trim()), refresh)}>
             Confirm question
           </Button>
         )}
       </Stack>
+      )}
     </Section>
   );
 }
@@ -216,6 +339,11 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
   const { me } = useSession();
   const action = useAction();
   const manage = can('stakeholder.manage') && !req.is_locked;
+  // Who reviews and confirms the final answer: the requirement owner, or the reviewer who
+  // raised the question (never the person who answered it).
+  const confirmerId = q.confirmer_id ?? req.owner_id;
+  const confirmerName = q.confirmer_name ?? req.owner_name ?? 'the requirement owner';
+  const isConfirmer = confirmerId === me?.user.id && !req.is_locked;
   const isOwner = req.owner_id === me?.user.id && !req.is_locked;
   // Only the person the question is assigned to answers; everyone else comments below. The
   // question stays with them until they send it for review.
@@ -236,24 +364,14 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
                 <Chip size="small" variant="outlined" label={q.is_mandatory ? 'Mandatory' : 'Optional'} />
                 {q.section && <Chip size="small" variant="outlined" label={humanize(q.section)} />}
                 {q.origin === 'ai' && <Chip size="small" color="secondary" variant="outlined" label="Drafted by AI, sent by a person" />}
+                {q.raised_in_review && <Chip size="small" color="warning" variant="outlined" label="Raised in review" />}
                 {q.is_overdue && <Chip size="small" color="error" label="Overdue" />}
               </Stack>
               <Typography variant="body2" color="text.secondary"><strong>Why we ask:</strong> {q.rationale ?? 'Needed to complete the requirement.'}</Typography>
             </Section>
             {canAnswer && <AnswerForm q={q} reqId={req.id} onDone={refresh} />}
-            {canAnswer && q.answers.length > 0 && (
-              <Alert severity="info" action={(
-                <Button variant="contained" size="small" disabled={action.busy}
-                  onClick={() => void action.run(() => endpoints.sendQuestionForReview(req.id, q.id), refresh)}>
-                  Send for review
-                </Button>
-              )}>
-                Done answering? Send it for review: {req.owner_name ?? 'the requirement owner'} then confirms the final answer.
-              </Alert>
-            )}
-            {canAnswer && <ActionError error={action.error} />}
             {isAssignee && q.status === 'answered' && (
-              <Alert severity="success">Sent for review. {req.owner_name ?? 'The requirement owner'} confirms the final answer, or reopens it for you.</Alert>
+              <Alert severity="success">Sent for review. {confirmerName} confirms the final answer, or reopens it for you.</Alert>
             )}
             {answerable && !canAnswer && (
               <Alert severity="info">
@@ -270,6 +388,7 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
                         <Typography variant="body2" sx={{ fontWeight: 600, flexGrow: 1 }}>
                           {a.author_name ?? 'Someone'} · {new Date(a.created_at).toLocaleString()}
                         </Typography>
+                        {a.ai_assisted && <Chip size="small" color="secondary" variant="outlined" label="AI-assisted" />}
                       </Stack>
                       {a.selected_option && <Typography variant="body2"><strong>{a.selected_option}</strong></Typography>}
                       <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{a.body}</Typography>
@@ -279,7 +398,7 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
                 </Stack>
               )}
             </Section>
-            {(manage || isOwner) && q.status === 'answered' && <FinalAnswer key={`${q.final_draft_at ?? 'none'}|${q.final_draft ?? ''}`} q={q} req={req} isOwner={isOwner} refresh={refresh} />}
+            {(manage || isOwner || isConfirmer) && q.status === 'answered' && <FinalAnswer key={`${q.final_draft_at ?? 'none'}|${q.final_draft ?? ''}`} q={q} req={req} isConfirmer={isConfirmer} refresh={refresh} />}
             {q.status === 'confirmed' && (
               <Section title="Final answer">
                 <Stack direction="row" sx={{ gap: 0.5, mb: 1 }}>
@@ -287,12 +406,7 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
                   {q.final_answer_ai_drafted && <Chip size="small" color="secondary" variant="outlined" label="Drafted by AI, confirmed by a person" />}
                 </Stack>
                 <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{q.final_answer ?? '—'}</Typography>
-                {isOwner && (
-                  <Button size="small" sx={{ mt: 1 }} disabled={action.busy}
-                    onClick={() => void action.run(() => endpoints.reopenQuestion(req.id, q.id), refresh)}>
-                    Reopen question
-                  </Button>
-                )}
+                {isConfirmer && <ReopenButton q={q} reqId={req.id} label="Reopen question" refresh={refresh} />}
                 <ActionError error={action.error} />
               </Section>
             )}
@@ -300,9 +414,11 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
           </Stack>
         </Grid>
         <Grid size={{ xs: 12, md: 4 }}>
+          <Stack spacing={2}>
           <Section title="Details">
             <Facts rows={[
               ['Assigned to', q.owner_name ?? 'Unassigned'],
+              ['Confirmed by', q.raised_in_review ? `${confirmerName} (raised it in review)` : confirmerName],
               ['Suggested role', q.suggested_role ? humanize(q.suggested_role) : '—'],
               ['Due', q.due_date ?? '—'],
               ['Requirement', `${req.key} · ${req.title}`],
@@ -310,6 +426,22 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
             ]} />
             {canReassign && <Reassign q={q} req={req} onDone={refresh} />}
           </Section>
+          <ReopenHistory q={q} isAssignee={isAssignee} />
+          {canAnswer && (
+            <Section title="Review">
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                {q.answers.length === 0
+                  ? `Submit your answer first, then send it for review to ${confirmerName}.`
+                  : `Done answering? ${confirmerName} then confirms the final answer, or sends it back to you.`}
+              </Typography>
+              <Button fullWidth variant="contained" color="success" disabled={action.busy || q.answers.length === 0}
+                onClick={() => void action.run(() => endpoints.sendQuestionForReview(req.id, q.id), refresh)}>
+                Send for review
+              </Button>
+              <ActionError error={action.error} />
+            </Section>
+          )}
+          </Stack>
         </Grid>
       </Grid>
     </Stack>

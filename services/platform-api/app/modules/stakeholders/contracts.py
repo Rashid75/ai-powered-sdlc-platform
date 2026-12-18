@@ -335,6 +335,8 @@ def add_reviewer_question(
         due=due,
         mandatory=True,
     )
+    # The reviewer who raised it judges whether the answer closes the gap.
+    q.confirmer_id = actor.id
     service._send(session, actor, req, q)
     service._audit(
         session,

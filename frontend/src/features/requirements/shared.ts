@@ -30,7 +30,7 @@ export const STAGE_PURPOSE: Record<string, string> = {
   intake: 'The requirement as submitted, its details and source documents.',
   ai_analysis: 'AI flags gaps, ambiguities, risks and assumptions. Each one is a suggestion until a person reviews it.',
   stakeholders: 'Who must be involved, and which questions go to whom.',
-  discovery: 'Each assignee answers their question and others reply; the business analyst confirms one final answer per question.',
+  discovery: 'Each assignee answers and sends it for review; others reply; the requirement owner confirms one final answer per question.',
   consolidation: 'Confirmed answers in one view. Conflicts are decided and the reason recorded.',
   generation: 'User stories, NFRs, rules and edge cases drafted from the confirmed answers, confirmed one by one.',
   validation: 'Reviewers check the package against the template and the quality bar.',

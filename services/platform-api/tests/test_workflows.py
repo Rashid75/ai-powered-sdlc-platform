@@ -338,9 +338,21 @@ def test_report_missing_requirement(db_client: TestClient, ready_req: Any) -> No
     assert ans.status_code in (200, 201), ans.text
     assert db_client.post(f"{qurl}/send-for-review", headers=PO).status_code == 200
     assert db_client.post(f"{base}/transitions", headers=BA, json=move).status_code == 409
-    # The AI drafts the final answer; the requirement owner (the BA here) confirms it.
-    assert db_client.post(f"{qurl}/final-answer/draft", headers=BA).status_code == 200
-    ok = db_client.post(f"{qurl}/confirm-question", headers=BA, json={})
+    # The reviewer who raised it confirms it, not the requirement owner (the BA here).
+    comp_user = as_user("compliance@example.test", mfa=False)
+    raised_q = next(
+        q
+        for q in db_client.get(f"{base}/questions", headers=BA).json()
+        if q["id"] == raised[0]["id"]
+    )
+    assert (raised_q["raised_in_review"], raised_q["confirmer_id"]) == (
+        True,
+        str(team["compliance"]),
+    )
+    assert db_client.post(f"{qurl}/final-answer/draft", headers=BA).status_code == 403
+    assert db_client.post(f"{qurl}/final-answer/draft", headers=comp_user).status_code == 200
+    assert db_client.post(f"{qurl}/confirm-question", headers=BA, json={}).status_code == 403
+    ok = db_client.post(f"{qurl}/confirm-question", headers=comp_user, json={})
     assert ok.status_code == 200, ok.text
     r = db_client.post(f"{base}/transitions", headers=BA, json=move)
     assert r.status_code == 200, r.text

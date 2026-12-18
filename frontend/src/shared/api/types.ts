@@ -116,7 +116,17 @@ export interface Answer {
   author_name: string | null;
   body: string;
   is_accepted: boolean;
+  /** Written with "Help me write with AI". */
+  ai_assisted?: boolean;
   created_at: string;
+}
+
+/** An AI draft of an assignee's answer: gaps marked [confirm: ...] need their input. */
+export interface AnswerAssist {
+  answer: string;
+  needs_your_input: string[];
+  provider_kind: string;
+  model_id: string;
 }
 
 export interface Question {
@@ -147,6 +157,20 @@ export interface Question {
   final_answer?: string | null;
   final_answer_ai_drafted?: boolean | null;
   final_confirmed_at?: string | null;
+  /** Who reviews and confirms the final answer: the requirement owner, or the reviewer who
+   * raised the question; never the person who answered it. */
+  confirmer_id?: Uuid | null;
+  confirmer_name?: string | null;
+  raised_in_review?: boolean;
+  /** Newest first: each time the requirement owner sent it back to the assignee, and why. */
+  reopens?: Reopen[];
+}
+
+export interface Reopen {
+  reason: string;
+  from_status: string | null;
+  by_name: string | null;
+  created_at: string;
 }
 
 export interface Assignment {

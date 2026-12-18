@@ -31,6 +31,7 @@ import { useSession } from '../session/useSession';
 const TASKS: [string, string][] = [
   ['requirement_analysis', 'AI analysis: gaps, ambiguities, risks and questions'],
   ['answer_synthesis', 'Final answer: combine answers, replies and discussion into a draft'],
+  ['answer_assist', 'Answer help: draft an assignee\'s answer from their notes'],
   ['stakeholder_analysis', 'Stakeholder suggestions'],
   ['requirement_generation', 'Generate: user stories, NFRs, rules and edge cases'],
   ['quality_check', 'Quality check'],

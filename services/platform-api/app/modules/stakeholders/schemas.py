@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
 Option = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+Point = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class _In(BaseModel):
@@ -95,6 +96,34 @@ class SendIn(_In):
 class AnswerIn(_In):
     body: Text
     selected_option: Option | None = None
+    ai_assisted: bool = False
+
+
+class AnswerAssistIn(_In):
+    """The assignee's rough notes, if any; the AI may also draft from the requirement alone."""
+
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)] = ""
+
+
+class AnswerAssistAI(BaseModel):
+    """What the AI must return when helping an assignee write their answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str = Field(
+        max_length=5000,
+        description="The draft answer; [confirm: ...] where a fact must come from the person",
+    )
+    needs_your_input: list[Point] = Field(
+        max_length=10, description="Each fact the person must supply or check before submitting"
+    )
+
+
+class AnswerAssistOut(BaseModel):
+    answer: str
+    needs_your_input: list[str]
+    provider_kind: str
+    model_id: str
 
 
 class AnswerOut(BaseModel):
@@ -106,6 +135,17 @@ class AnswerOut(BaseModel):
     body: str
     selected_option: str | None
     is_accepted: bool
+    ai_assisted: bool = False
+    created_at: datetime
+
+
+class ReopenOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    reason: str
+    from_status: str | None
+    created_by: UUID
+    by_name: str | None = None
     created_at: datetime
 
 
@@ -143,9 +183,13 @@ class QuestionOut(BaseModel):
     created_at: datetime
     is_overdue: bool = False
     answers: list[AnswerOut] = Field(default_factory=list)
-
-
-Point = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    # Who reviews and confirms the final answer (the requirement owner, or the reviewer who
+    # raised the question; never the person who answered it).
+    confirmer_id: UUID | None = None
+    confirmer_name: str | None = None
+    raised_in_review: bool = False
+    # Newest first: each time the owner sent it back to the assignee, and why.
+    reopens: list[ReopenOut] = Field(default_factory=list)
 
 
 class FinalAnswerAI(BaseModel):
@@ -178,6 +222,12 @@ class ConfirmQuestionIn(_In):
 
 
 class CloseIn(_In):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=2000)]
+
+
+class ReopenIn(_In):
+    """Why the question goes back to its assignee: shown to them and kept in the discussion."""
+
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=2000)]
 
 

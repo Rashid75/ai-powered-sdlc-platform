@@ -33,6 +33,7 @@ TASKS = (
     "quality_check",
     "document_extraction",
     "answer_synthesis",
+    "answer_assist",
 )
 
 

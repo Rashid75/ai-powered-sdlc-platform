@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -193,7 +193,8 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
       answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Above SAR 50,000.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
     })]);
     vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
-    const draft = vi.spyOn(endpoints, 'draftFinalAnswer').mockResolvedValue({} as never);
+    let finish: (v: never) => void = () => undefined;
+    const draft = vi.spyOn(endpoints, 'draftFinalAnswer').mockReturnValue(new Promise((done) => { finish = done; }));
     const user = userEvent.setup();
     renderApp('/requirements/r1?tab=discovery&q=q2');
 
@@ -204,6 +205,11 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     expect(screen.getByRole('button', { name: 'Reopen for Sam Secure' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Draft final answer with AI' }));
     expect(draft).toHaveBeenCalledWith('r1', 'q2');
+    // A loader shows while the AI works.
+    expect(screen.getByRole('progressbar', { name: 'AI is drafting the final answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Drafting…' })).toBeDisabled();
+    finish({} as never);
+    await waitFor(() => expect(screen.queryByRole('progressbar', { name: 'AI is drafting the final answer' })).not.toBeInTheDocument());
   });
 
   it('lets the requirement owner edit the AI draft and confirm the question', async () => {
@@ -227,6 +233,93 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     await user.type(box, 'A second approver above SAR 50,000 per payment.');
     await user.click(screen.getByRole('button', { name: 'Confirm question' }));
     expect(confirm).toHaveBeenCalledWith('r1', 'q2', 'A second approver above SAR 50,000 per payment.');
+  });
+
+  it('asks the requirement owner why when reopening a question for the assignee', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q2', 'Q-02', 'answered', {
+      answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Above SAR 50,000.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
+      final_draft: 'A second approver above SAR 50,000.', final_draft_model: 'gemini-3.5-flash-lite',
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const reopen = vi.spyOn(endpoints, 'reopenQuestion').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q2');
+
+    await user.click(await screen.findByRole('button', { name: 'Reopen for Sam Secure' }));
+    const send = screen.getByRole('button', { name: 'Reopen' });
+    expect(send).toBeDisabled();
+    await user.type(screen.getByRole('textbox', { name: 'Why reopen?' }), 'Per payment or per day?');
+    await user.click(send);
+    expect(reopen).toHaveBeenCalledWith('r1', 'q2', 'Per payment or per day?');
+  });
+
+  it('lets the assignee ask the AI for a draft answer and makes them fill in its gaps', async () => {
+    signIn(me('u-sec', 'Sam Secure'), ['question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open')]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const assist = vi.spyOn(endpoints, 'assistAnswer').mockResolvedValue({
+      answer: 'A second approver is needed above [confirm: limit in SAR].',
+      needs_your_input: ['limit in SAR'], provider_kind: 'openai_compatible', model_id: 'gemini-3.5-flash-lite',
+    });
+    const answer = vi.spyOn(endpoints, 'answer').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q1');
+
+    const box = await screen.findByRole('textbox', { name: 'Answer' });
+    await user.type(box, 'second approver');
+    await user.click(screen.getByRole('button', { name: 'Help me write with AI' }));
+    expect(assist).toHaveBeenCalledWith('r1', 'q1', 'second approver');
+    expect(await screen.findByText('[confirm: limit in SAR]')).toBeInTheDocument();
+    // A gap left means it cannot be submitted yet.
+    expect(screen.getByRole('button', { name: 'Submit answer' })).toBeDisabled();
+    await user.clear(box);
+    await user.type(box, 'A second approver is needed above SAR 50,000.');
+    await user.click(screen.getByRole('button', { name: 'Submit answer' }));
+    expect(answer).toHaveBeenCalledWith('r1', 'q1', 'A second approver is needed above SAR 50,000.', '', true);
+  });
+
+  it('highlights why a question was sent back, with earlier reopens below', async () => {
+    signIn(me('u-sec', 'Sam Secure'), ['question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open', {
+      reopens: [
+        { reason: 'Per payment or per day?', from_status: 'answered', by_name: 'Bilal Analyst', created_at: '2026-12-18T12:00:00Z' },
+        { reason: 'Which currency?', from_status: 'confirmed', by_name: 'Bilal Analyst', created_at: '2026-12-17T12:00:00Z' },
+      ],
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    renderApp('/requirements/r1?tab=discovery&q=q1');
+
+    const latest = await screen.findByRole('alert', { name: 'Latest reopen' });
+    expect(within(latest).getByText(/Sent back to you by Bilal Analyst from review/)).toBeInTheDocument();
+    expect(within(latest).getByText('Per payment or per day?')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Reopen history · 2' })).toBeInTheDocument();
+    expect(screen.getByText('Which currency?')).toBeInTheDocument();
+    expect(screen.getByText('No comments yet.')).toBeInTheDocument();
+  });
+
+  it('lets the reviewer who raised a question confirm it, not the requirement owner', async () => {
+    const raised = question('q4', 'Q-04', 'answered', {
+      answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Lock after 5 tries.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
+      final_draft: 'Lock the account after 5 failed sign-ins.', final_draft_model: 'gemini-3.5-flash-lite',
+      confirmer_id: 'u-qa', confirmer_name: 'Quinn Tester', raised_in_review: true,
+    });
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([raised]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    signIn(me('u-qa', 'Quinn Tester'), ['question.answer']);
+    const view = renderApp('/requirements/r1?tab=discovery&q=q4');
+
+    expect(await screen.findByText('Raised in review')).toBeInTheDocument();
+    expect(screen.getByText('Quinn Tester (raised it in review)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm question' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reopen for Sam Secure' })).toBeInTheDocument();
+    view.unmount();
+
+    // Bilal owns the requirement: here he adds input, but Quinn confirms.
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']);
+    renderApp('/requirements/r1?tab=discovery&q=q4');
+    expect(await screen.findByRole('button', { name: 'Save my input' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm question' })).not.toBeInTheDocument();
   });
 
   it('lets other reviewers add their input to the draft but not draft, reopen or confirm', async () => {
@@ -316,7 +409,7 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     await user.click(await screen.findByRole('radio', { name: 'SAR 50,000' }));
     await user.type(screen.getByRole('textbox', { name: 'Details' }), 'Per the card policy.');
     await user.click(screen.getByRole('button', { name: 'Submit answer' }));
-    expect(answer).toHaveBeenCalledWith('r1', 'q1', 'Per the card policy.', 'SAR 50,000');
+    expect(answer).toHaveBeenCalledWith('r1', 'q1', 'Per the card policy.', 'SAR 50,000', false);
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Attach evidence' })).toBeDisabled();
   }, 15000);
