@@ -4,12 +4,14 @@ import { useState } from 'react';
 import { Outlet } from 'react-router';
 
 import { SIDEBAR_WIDTH } from '../theme';
+import { type Crumb, CrumbsContext } from './crumbs';
 import { Sidebar } from './Sidebar';
 import { TopBar } from './TopBar';
 
 /** Application shell: permanent sidebar on desktop, temporary drawer on small screens. */
 export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [crumbs, setCrumbs] = useState<Crumb[] | null>(null);
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
@@ -40,9 +42,11 @@ export function AppLayout() {
       </Box>
 
       <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-        <TopBar onMenuClick={() => setMobileOpen(true)} />
+        <TopBar onMenuClick={() => setMobileOpen(true)} crumbs={crumbs} />
         <Box component="main" sx={{ flexGrow: 1, p: { xs: 2, md: 4 } }}>
-          <Outlet />
+          <CrumbsContext.Provider value={setCrumbs}>
+            <Outlet />
+          </CrumbsContext.Provider>
         </Box>
       </Box>
     </Box>

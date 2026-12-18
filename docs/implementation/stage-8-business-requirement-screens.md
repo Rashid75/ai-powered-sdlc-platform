@@ -122,6 +122,40 @@ One screen per stage under `features/requirements/stages/` (`IntakeScreen`, `Sta
 - Not built: a "test connection" button (it would send a request to the provider; to be added with the first real provider).
 - Test setup: the async wait for UI tests was raised from 1 s to 3 s, because the full parallel run had become timing-sensitive.
 
+## Workspace redesign: top bar, header, lifecycle, Intake (added 2026-12-17)
+
+Matches the supplied Intake design. The sidebar is unchanged.
+
+- **Accent colour:** indigo `#5B5BD6` (`brand.indigo` in `app/theme.ts`). The sidebar keeps its teal.
+- **Top bar** (`app/layout/TopBar.tsx`, `TopBarTools.tsx`):
+  - Breadcrumb trail on the left. Pages set their own trail with `usePageCrumbs` (`app/layout/crumbs.ts`), for example 📁 › REQ-012 › Intake.
+  - On the right: **Search**, then the **notifications bell**, then the dev sign-in badge and user switcher, which are unchanged.
+  - Search looks up requirements by key or title, only in projects the person can open.
+  - The bell shows the latest 20 notifications, marks them read, and opens their links.
+- **Requirement header** (`WorkspaceHeader.tsx`):
+  - Key, status pill, baseline-locked chip, title, and a "type · priority · owner" line.
+  - **View audit trail** opens Versions & changes.
+  - **Export baseline** (or Export draft) downloads the Markdown export.
+  - **⋯** opens the extra views.
+- **Requirement lifecycle:** a card with nine segmented stage bars (done ✓, current in indigo, locked 🔒) and an "N of 9 stages complete" summary. Stage locks are unchanged.
+- **Stage header:** "Stage N of 9", the stage name with a Complete / In progress / Locked chip, its purpose, and a **Next stage** button that is disabled while that stage is locked.
+- **Intake body:**
+  - Submitted requirement card with Copy text and a "Synthetic data only" notice.
+  - Source documents card: file count; a locked-baseline notice with an Open change request link; a drag-and-drop upload area that only editors see.
+  - A dark "Ready for AI analysis" panel.
+  - Side cards for Details, Data handling and Roles. Data handling shows the project classification and its AI rule. Roles shows the owner, the approver from the approved sign-off, and the advisory AI assistant.
+- **Not shown on purpose:** "Data in scope", "Systems touched" and "Hosting region" from the design are not recorded on requirements yet. Hosting region reads "Not recorded on the platform yet". Showing real values needs new fields and an Alembic migration.
+
+## Stage locks and screen design (added 2026-12-17)
+
+- **Stages open in order.** You can open the current stage and every earlier one. Later stages stay locked until the current stage's required step moves the requirement forward. The tooltip and redirect message say "{Stage} opens once {current stage} is complete". Two stages open early because their step happens on them: **AI analysis** right after intake (the analysis is run there), and **Handoff** once the approved baseline is locked. The elicitation rule still applies on top of this: nothing after Elicitation opens while a question is unconfirmed. Rule: `lockedByProgress` in `features/requirements/shared.ts`, with tests in `src/test/stageLocks.test.ts`.
+- **One look for every stage screen:**
+  - Theme (`app/theme.ts`): lighter borders, 12 px cards with a soft shadow, uppercase table headers on a light background with row hover, smaller chips, alerts with a matching border, flat buttons. Plain links inside screens use the brand colour and underline on hover.
+  - Each screen opens with "Stage N of 9 · current/done", the stage name and one line on what happens there (`STAGE_PURPOSE`).
+  - The stage bar sits in a bordered strip without scrollbars on desktop. Breadcrumbs are grey links with a › separator. The version, owner and More menu stay on one line.
+  - Lighter grey panels on Analysis, Consolidate and Elicitation.
+- UI tests: the default per-test limit was raised from 5 s to 15 s (`vite.config.ts`). The full parallel run had become timing-sensitive, and every test passes on its own.
+
 ## Free-text intake (added 2026-12-17)
 
 - **Free text** is now the first intake method and is selected by default; **Form** is the second. Upload document, Import from Jira and Meeting notes stay disabled ("Later phase"). `?method=form` opens the form directly.

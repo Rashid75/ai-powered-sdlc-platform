@@ -1,29 +1,20 @@
-import MoreHoriz from '@mui/icons-material/MoreHoriz';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Breadcrumbs from '@mui/material/Breadcrumbs';
-import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
-import Menu from '@mui/material/Menu';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
-import Step from '@mui/material/Step';
-import StepButton from '@mui/material/StepButton';
-import StepLabel from '@mui/material/StepLabel';
-import Stepper from '@mui/material/Stepper';
-import Typography from '@mui/material/Typography';
 import { useState } from 'react';
-import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
+import { useParams, useSearchParams } from 'react-router';
 
+import { usePageCrumbs } from '../../app/layout/crumbs';
 import { endpoints } from '../../shared/api/endpoints';
 import { useApi } from '../../shared/api/useApi';
-import { Loadable, StatusChip } from '../../shared/ui/common';
+import type { Requirement } from '../../shared/api/types';
+import { Loadable } from '../../shared/ui/common';
 import { humanize } from '../../shared/ui/format';
 import { RequireUser } from '../session/RequireUser';
 import { useSession } from '../session/useSession';
 import { AnalysisScreen } from './AnalysisScreen';
 import {
-  lockedByElicitation, MORE_VIEWS, STAGE_LABELS, STAGE_VIEW, STAGES, unconfirmedCount, VIEW_ALIASES, viewStage,
+  lockedByElicitation, lockedByProgress, MORE_VIEWS, STAGE_LABELS, STAGE_VIEW, STAGES, unconfirmedCount, VIEW_ALIASES, viewStage,
   type TabProps,
 } from './shared';
 import { ApproveScreen } from './stages/ApproveScreen';
@@ -39,6 +30,7 @@ import { DocumentsTab } from './tabs/DocumentsTab';
 import { ItemsTab } from './tabs/ItemsTab';
 import { TraceTab } from './tabs/TraceTab';
 import { VersionsTab } from './tabs/VersionsTab';
+import { Lifecycle, RequirementHeader, StageHeader } from './WorkspaceHeader';
 
 const SCREENS: Record<string, (p: TabProps) => React.ReactNode> = {
   intake: IntakeScreen,
@@ -57,20 +49,6 @@ const SCREENS: Record<string, (p: TabProps) => React.ReactNode> = {
   trace: TraceTab,
 };
 
-function MoreMenu({ onPick }: { onPick: (view: string) => void }) {
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  return (
-    <>
-      <Button size="small" startIcon={<MoreHoriz />} onClick={(e) => setAnchor(e.currentTarget)} aria-haspopup="menu">More</Button>
-      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
-        {MORE_VIEWS.map(([key, label]) => (
-          <MenuItem key={key} onClick={() => { setAnchor(null); onPick(key); }}>{label}</MenuItem>
-        ))}
-      </Menu>
-    </>
-  );
-}
-
 function Workspace() {
   const { requirementId = '' } = useParams();
   const { devUser } = useSession();
@@ -87,57 +65,51 @@ function Workspace() {
   const [qtick, setQtick] = useState(0);
   const questions = useApi(() => endpoints.questions(requirementId), `${requirementId}|${devUser}|${tick}|${qtick}`);
   const unconfirmed = unconfirmedCount(questions.data ?? []);
+  // Which screen to show, and which stages are locked (also needed for the top-bar breadcrumb).
+  const resolve = (req: Requirement) => {
+    // With no view in the URL, open the screen of the stage the requirement is at.
+    const raw = params.get('tab') ?? STAGE_VIEW[req.stage] ?? 'intake';
+    const asked = SCREENS[VIEW_ALIASES[raw] ?? raw] ? (VIEW_ALIASES[raw] ?? raw) : 'intake';
+    // Stages after the current one stay locked until its required step is done; stages after
+    // elicitation also stay locked while any question is unconfirmed. The current stage always opens.
+    const askedStage = viewStage(asked);
+    const byQuestions = (s: string) => s !== req.stage && lockedByElicitation(s, unconfirmed);
+    const locked = (s: string) => lockedByProgress(s, req) || byQuestions(s);
+    const why = (s: string) => byQuestions(s)
+      ? `opens once every elicitation question is confirmed (${unconfirmed} left)`
+      : `opens once ${STAGE_LABELS[req.stage] ?? humanize(req.stage)} is complete`;
+    const blocked = askedStage !== undefined && locked(askedStage);
+    const view = blocked ? (byQuestions(askedStage) ? 'discovery' : STAGE_VIEW[req.stage] ?? 'intake') : asked;
+    const stage = viewStage(view);
+    const label = stage ? STAGE_LABELS[stage] : MORE_VIEWS.find(([k]) => k === view)?.[1];
+    return { askedStage, locked, why, blocked, view, stage, label: label ?? '' };
+  };
+  const resolved = state.data ? resolve(state.data) : undefined;
+  usePageCrumbs(state.data && resolved
+    ? [{ label: state.data.key, to: `/requirements/${state.data.id}` }, { label: resolved.label }]
+    : null);
+  const open = (view: string) => setParams({ tab: view });
+
   return (
     <Loadable state={state}>
       {(req) => {
-        // With no view in the URL, open the screen of the stage the requirement is at.
-        const raw = params.get('tab') ?? STAGE_VIEW[req.stage] ?? 'intake';
-        const asked = SCREENS[VIEW_ALIASES[raw] ?? raw] ? (VIEW_ALIASES[raw] ?? raw) : 'intake';
-        // A stage after elicitation stays locked until every question is confirmed (the current
-        // stage always opens, so a requirement already past elicitation is never hidden).
-        const askedStage = viewStage(asked);
-        const locked = (s: string) => s !== req.stage && lockedByElicitation(s, unconfirmed);
-        const blocked = askedStage !== undefined && locked(askedStage);
-        const view = blocked ? 'discovery' : asked;
-        const stage = viewStage(view);
+        const { askedStage, locked, why, blocked, view, stage } = resolve(req);
         const Screen = SCREENS[view] ?? IntakeScreen;
-        const more = MORE_VIEWS.find(([k]) => k === view)?.[1];
+        const next = stage ? STAGES[STAGES.indexOf(stage) + 1] : undefined;
         return (
-          <Stack spacing={2}>
-            <div>
-              <Breadcrumbs aria-label="Breadcrumb" sx={{ mb: 0.5 }}>
-                <RouterLink to={`/projects/${req.project_id}`}>Requirements</RouterLink>
-                <RouterLink to={`/requirements/${req.id}`}>{req.key}</RouterLink>
-                <Typography color="text.primary">{stage ? STAGE_LABELS[stage] : more}</Typography>
-              </Breadcrumbs>
-              <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                <Typography variant="h1">{req.key} · {req.title}</Typography>
-                <StatusChip value={req.status} />
-                {req.stage === 'ai_analysis' && <Chip size="small" color="info" variant="outlined" label="AI analysis complete" />}
-                <Typography color="text.secondary" sx={{ ml: { md: 'auto' } }}>
-                  v{req.current_version_label} {req.is_locked ? 'locked baseline' : humanize(req.status).toLowerCase()} · Owner: {req.owner_name ?? '—'}
-                </Typography>
-                <MoreMenu onPick={(v) => setParams({ tab: v })} />
-              </Stack>
-            </div>
-            <Stepper nonLinear activeStep={STAGES.indexOf(req.stage)} alternativeLabel sx={{ overflowX: 'auto', py: 1 }}
-              aria-label="Requirement stages">
-              {STAGES.map((s, i) => (
-                <Step key={s} completed={i < STAGES.indexOf(req.stage)} disabled={locked(s)}>
-                  {/* Each stage opens its screen; moving the requirement forward is a workflow action on the screen. */}
-                  <StepButton onClick={() => setParams({ tab: STAGE_VIEW[s] ?? 'intake' })} disabled={locked(s)}
-                    title={locked(s) ? `Locked until all elicitation questions are confirmed (${unconfirmed} left)` : undefined}
-                    aria-current={s === stage ? 'step' : undefined}>
-                    <StepLabel>{STAGE_LABELS[s] ?? humanize(s)}</StepLabel>
-                  </StepButton>
-                </Step>
-              ))}
-            </Stepper>
+          <Stack spacing={3}>
+            <RequirementHeader req={req} onOpen={open} />
+            <Lifecycle req={req} viewing={stage} locked={locked} why={why}
+              onPick={(s) => open(STAGE_VIEW[s] ?? 'intake')} />
             {req.status === 'rejected' && <Alert severity="error">This requirement was rejected at sign-off.</Alert>}
             {blocked && askedStage && (
               <Alert severity="info">
-                {STAGE_LABELS[askedStage]} opens once every elicitation question is confirmed ({unconfirmed} left).
+                {STAGE_LABELS[askedStage]} {why(askedStage)}.
               </Alert>
+            )}
+            {stage && (
+              <StageHeader req={req} stage={stage} nextOpen={next !== undefined && !locked(next)}
+                onNext={(s) => open(STAGE_VIEW[s] ?? 'intake')} />
             )}
             <Box key={`${view}|${tick}`}>
               <Screen req={req} onChanged={onChanged} can={can} onQuestionsChanged={() => setQtick((t) => t + 1)} />

@@ -12,8 +12,11 @@ import type { ReactNode } from 'react';
 /** The bar under each stage screen: a summary on the left, Back and the stage's main action. */
 export function StageFooter({ summary, children }: { summary?: ReactNode; children: ReactNode }) {
   return (
-    <Paper variant="outlined" sx={{ p: 1.5, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-      <Typography color="text.secondary" sx={{ flexGrow: 1 }}>{summary}</Typography>
+    <Paper variant="outlined" sx={{
+      px: 2.5, py: 1.75, display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap',
+      borderRadius: 3, bgcolor: 'background.paper', boxShadow: '0 1px 2px rgba(16, 24, 40, 0.04)',
+    }}>
+      <Typography variant="body2" color="text.secondary" sx={{ flexGrow: 1 }}>{summary}</Typography>
       {children}
     </Paper>
   );

@@ -1,4 +1,11 @@
+import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
+import FileUploadOutlined from '@mui/icons-material/FileUploadOutlined';
+import LockOutlined from '@mui/icons-material/LockOutlined';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
+import Divider from '@mui/material/Divider';
+import Paper from '@mui/material/Paper';
 import Checkbox from '@mui/material/Checkbox';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -8,10 +15,11 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { endpoints } from '../../../shared/api/endpoints';
 import { useApi } from '../../../shared/api/useApi';
-import { ActionError, Empty, Loadable, Section, StatusChip } from '../../../shared/ui/common';
+import { ActionError, Empty, Loadable, StatusChip } from '../../../shared/ui/common';
 import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
 import type { TabProps } from '../shared';
@@ -63,48 +71,87 @@ function Statements({ docId, onChanged }: { docId: string; onChanged: () => void
 
 export function DocumentsTab({ req, onChanged, can }: TabProps) {
   const canEdit = can('requirement.edit') && !req.is_locked;
+  const [, setParams] = useSearchParams();
   const [tick, setTick] = useState(0);
   const docs = useApi(() => endpoints.documents(req.id), `${req.id}|${tick}`);
   const [open, setOpen] = useState<string>();
+  const [dragging, setDragging] = useState(false);
   const action = useAction();
+  const upload = (file: File | undefined) => {
+    if (file) void action.run(() => endpoints.uploadDocument(req.id, file), () => setTick((t) => t + 1));
+  };
+  const count = docs.data?.length ?? 0;
   return (
-    <Section title="Source documents" action={canEdit && (
-      <Button variant="contained" component="label" disabled={action.busy}>
-        Upload BRD / spec
-        <input hidden type="file" accept=".pdf,.docx,.txt,.md"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (file) void action.run(() => endpoints.uploadDocument(req.id, file), () => setTick((t) => t + 1));
-          }} />
-      </Button>
-    )}>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-        PDF, DOCX, TXT or MD up to 10 MB. Files are parsed, never executed; macro-enabled and
-        password-protected files are refused. Extracted statements become items only when you accept them.
+    <Paper variant="outlined" component="section" aria-label="Source documents" sx={{ p: { xs: 2.5, md: 3.5 }, borderRadius: 4 }}>
+      <Stack direction="row" sx={{ alignItems: 'center', mb: 0.5 }}>
+        <Typography variant="h3" component="h3" sx={{ flexGrow: 1, fontSize: 17 }}>Source documents</Typography>
+        <Chip size="small" variant="outlined" label={`${count} file${count === 1 ? '' : 's'}`} />
+      </Stack>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+        Extracted statements become requirement items only after you accept them.
       </Typography>
       <ActionError error={action.error} />
+      {req.is_locked && (
+        <Stack direction="row" spacing={2} sx={{ p: 2, mb: 2.5, borderRadius: 3, border: 1, borderColor: '#C7CBF5', bgcolor: 'primary.light' }}>
+          <Box sx={{ width: 40, height: 40, flexShrink: 0, display: 'grid', placeItems: 'center', borderRadius: 2.5, border: 1, borderColor: '#C7CBF5', bgcolor: 'background.paper', color: 'primary.main' }}>
+            <LockOutlined fontSize="small" />
+          </Box>
+          <div>
+            <Typography sx={{ fontWeight: 600 }}>Baseline v{req.current_version_label} is locked</Typography>
+            <Typography variant="body2" color="text.secondary">
+              To add or replace documents, open a change request. The approved baseline stays unchanged until the change is approved.
+            </Typography>
+            <Button size="small" onClick={() => setParams({ tab: 'versions' })} sx={{ mt: 0.75, ml: -1 }}>Open change request</Button>
+          </div>
+        </Stack>
+      )}
+      {canEdit && (
+        <Box component="label"
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => { e.preventDefault(); setDragging(false); upload(e.dataTransfer.files[0]); }}
+          sx={{
+            display: 'block', textAlign: 'center', p: 3.5, mb: 2.5, borderRadius: 3, cursor: action.busy ? 'wait' : 'pointer',
+            border: '1px dashed', borderColor: dragging ? 'primary.main' : 'divider', bgcolor: dragging ? 'primary.light' : '#FCFCFD',
+          }}>
+          <input hidden type="file" accept=".pdf,.docx,.txt,.md" aria-label="Upload a source document" disabled={action.busy}
+            onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; upload(file); }} />
+          <Box sx={{ width: 44, height: 44, mx: 'auto', mb: 1.5, display: 'grid', placeItems: 'center', borderRadius: 2.5, bgcolor: '#F2F4F7', color: 'text.secondary' }}>
+            <FileUploadOutlined fontSize="small" />
+          </Box>
+          <Typography>
+            <Box component="span" sx={{ color: 'primary.main', fontWeight: 600 }}>{action.busy ? 'Uploading…' : 'Click to upload'}</Box> or drag and drop
+          </Typography>
+          <Typography variant="caption" color="text.secondary">
+            PDF, DOCX, TXT or MD, up to 10 MB. Files are parsed, never executed. Macro-enabled and password-protected files are refused.
+          </Typography>
+        </Box>
+      )}
       <Loadable state={docs}>
-        {(list) => list.length === 0 ? <Empty>No documents yet.</Empty> : (
-          <Stack spacing={2}>
+        {(list) => list.length === 0 ? (req.is_locked || !canEdit ? <Empty>No documents yet.</Empty> : null) : (
+          <Stack divider={<Divider flexItem />} sx={{ border: 1, borderColor: 'divider', borderRadius: 3 }}>
             {list.map((d) => (
-              <div key={d.id}>
-                <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-                  <Typography sx={{ flexGrow: 1 }}>
-                    <strong>{d.filename}</strong> · {(d.size_bytes / 1024).toFixed(0)} KB · {d.pending} pending, {d.accepted} accepted
-                  </Typography>
+              <Box key={d.id} sx={{ px: 2, py: 1.5 }}>
+                <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+                  <DescriptionOutlined fontSize="small" sx={{ color: 'text.secondary' }} />
+                  <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                    <Typography sx={{ fontWeight: 600 }} noWrap>{d.filename}</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {(d.size_bytes / 1024).toFixed(0)} KB · {d.pending} pending, {d.accepted} accepted
+                    </Typography>
+                  </Box>
                   <StatusChip value={d.status} />
                   <Button size="small" onClick={() => setOpen(open === d.id ? undefined : d.id)}>
                     {open === d.id ? 'Hide' : 'Review statements'}
                   </Button>
                 </Stack>
-                {d.error && <Typography color="error">{d.error}</Typography>}
-                {open === d.id && <Statements docId={d.id} onChanged={onChanged} />}
-              </div>
+                {d.error && <Typography color="error" variant="body2" sx={{ mt: 0.5 }}>{d.error}</Typography>}
+                {open === d.id && <Box sx={{ mt: 1.5 }}><Statements docId={d.id} onChanged={onChanged} /></Box>}
+              </Box>
             ))}
           </Stack>
         )}
       </Loadable>
-    </Section>
+    </Paper>
   );
 }

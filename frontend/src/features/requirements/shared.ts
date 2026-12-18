@@ -25,6 +25,19 @@ export const STAGE_LABELS: Record<string, string> = {
   handoff: 'Handoff',
 };
 
+/** One line under each stage's title: what happens on this screen. */
+export const STAGE_PURPOSE: Record<string, string> = {
+  intake: 'The requirement as submitted, its details and source documents.',
+  ai_analysis: 'AI flags gaps, ambiguities, risks and assumptions. Each one is a suggestion until a person reviews it.',
+  stakeholders: 'Who must be involved, and which questions go to whom.',
+  discovery: 'Stakeholders answer their questions; the business analyst confirms each answer.',
+  consolidation: 'Confirmed answers in one view. Conflicts are decided and the reason recorded.',
+  generation: 'User stories, NFRs, rules and edge cases drafted from the confirmed answers, confirmed one by one.',
+  validation: 'Reviewers check the package against the template and the quality bar.',
+  approval: 'Sign-off by the approval roles, with multi-factor authentication.',
+  handoff: 'The approved baseline, ready for delivery.',
+};
+
 /** The screen each stage opens (one screen per stage, as in the mocks). */
 export const STAGE_VIEW: Record<string, string> = {
   intake: 'intake',
@@ -113,6 +126,16 @@ export function unconfirmedCount(questions: { status: string }[]): number {
 
 export function lockedByElicitation(stage: string, unconfirmed: number): boolean {
   return unconfirmed > 0 && STAGES.indexOf(stage) > STAGES.indexOf('discovery');
+}
+
+/** A stage after the requirement's current stage stays locked until the current stage's required
+ * step moves it forward. Two stages open early because their step happens on them: AI analysis
+ * (it is run there, right after intake) and Handoff (handed off there once the baseline is locked). */
+export function lockedByProgress(stage: string, req: { stage: string; is_locked: boolean }): boolean {
+  if (STAGES.indexOf(stage) <= STAGES.indexOf(req.stage)) return false;
+  if (req.stage === 'intake' && stage === 'ai_analysis') return false;
+  if (req.stage === 'approval' && stage === 'handoff' && req.is_locked) return false;
+  return true;
 }
 
 /** Move the requirement forward to `stage` when it is behind it (an audited workflow transition

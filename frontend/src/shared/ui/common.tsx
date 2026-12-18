@@ -38,14 +38,17 @@ export function StatusChip({ value }: { value: string }) {
   return <Chip size="small" label={humanize(value)} color={COLORS[value] ?? 'default'} />;
 }
 
-export function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+export function Section({ title, subtitle, action, children }: {
+  title: string; subtitle?: ReactNode; action?: ReactNode; children: ReactNode;
+}) {
   return (
     <Card>
       <CardContent>
-        <Stack direction="row" sx={{ alignItems: 'center', mb: 1.5, gap: 1, flexWrap: 'wrap' }}>
-          <Typography variant="h3" component="h2" sx={{ flexGrow: 1 }}>
-            {title}
-          </Typography>
+        <Stack direction="row" sx={{ alignItems: 'flex-start', mb: 2, gap: 1, flexWrap: 'wrap' }}>
+          <Box sx={{ flexGrow: 1 }}>
+            <Typography variant="h3" component="h2">{title}</Typography>
+            {subtitle && <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{subtitle}</Typography>}
+          </Box>
           {action}
         </Stack>
         {children}

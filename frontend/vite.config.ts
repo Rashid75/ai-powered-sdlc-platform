@@ -18,5 +18,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // UI tests type and wait for screens; under the full parallel run 5 s is too tight on slower machines.
+    testTimeout: 15000,
   },
 });

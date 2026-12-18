@@ -93,7 +93,7 @@ function Board({ questions, refresh, ...props }: { questions: Question[]; refres
           const items = sent.filter(match);
           return (
             <Grid key={key} size={{ xs: 12, md: 4 }}>
-              <Paper variant="outlined" sx={{ p: 1.5, bgcolor: 'action.hover', height: '100%' }}
+              <Paper variant="outlined" sx={{ p: 1.5, bgcolor: '#F8FAFC', height: '100%' }}
                 component="section" aria-label={title}>
                 <Typography variant="h3" component="h2" sx={{ mb: 1 }}>{title} · {items.length}</Typography>
                 <Stack spacing={1}>

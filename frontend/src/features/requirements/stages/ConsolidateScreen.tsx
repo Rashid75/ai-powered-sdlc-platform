@@ -51,7 +51,7 @@ function ConflictCard({ conflict, index, total, names, req, canDecide, onDone }:
         <Grid container spacing={1.5}>
           {conflict.positions.map((p, i) => (
             <Grid key={`${p.user_id}-${i}`} size={{ xs: 12, md: 6 }}>
-              <Card variant="outlined" sx={{ bgcolor: 'action.hover', height: '100%' }}>
+              <Card variant="outlined" sx={{ bgcolor: '#F8FAFC', height: '100%' }}>
                 <CardContent>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>{names[p.user_id] ?? 'Stakeholder'}</Typography>
                   <Typography variant="body2">{p.position}</Typography>

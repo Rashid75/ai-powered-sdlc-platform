@@ -53,7 +53,7 @@ function FindingRow({ finding, req, can, onChanged }: { finding: Finding } & Tab
           label={finding.kind === 'risk' ? `Risk · ${finding.severity}` : finding.severity}
           color={SEVERITY_COLOR[finding.severity as keyof typeof SEVERITY_COLOR] ?? 'default'}
           variant="outlined"
-          sx={{ textTransform: 'capitalize', minWidth: 72 }}
+          sx={{ textTransform: 'capitalize', minWidth: 72, flexShrink: 0 }}
         />
         <Box sx={{ flexGrow: 1 }}>
           <Typography sx={{ fontWeight: 600 }}>{finding.title ?? finding.text}</Typography>
@@ -226,7 +226,7 @@ export function AnalysisScreen(props: TabProps) {
           <Grid container spacing={3}>
             <Grid size={{ xs: 12, lg: 8 }}>
               <Stack spacing={3}>
-                <Card variant="outlined" sx={{ bgcolor: 'action.hover' }}>
+                <Card variant="outlined" sx={{ bgcolor: '#F8FAFC' }}>
                   <CardContent>
                     <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1.5, gap: 1, flexWrap: 'wrap' }}>
                       <Chip size="small" color="secondary" variant="outlined"

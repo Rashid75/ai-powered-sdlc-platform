@@ -171,7 +171,7 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     expect(remind).toHaveBeenCalledWith('r1', ['q1']);
   });
 
-  it('opens Consolidate once every question is confirmed, and redirects a locked link', async () => {
+  it('enables Consolidate answers once every question is confirmed, and redirects a locked link', async () => {
     signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'requirement.edit']);
     const qs = vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'answered')]);
     const { unmount } = renderApp('/requirements/r1?tab=consolidate');
@@ -183,7 +183,8 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     renderApp('/requirements/r1?tab=discovery');
     expect(await screen.findByText('All questions are confirmed.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Consolidate answers' })).toBeEnabled();
-    expect(within(screen.getByRole('tablist', { name: 'Requirement stages' })).getByRole('tab', { name: 'Consolidate' })).toBeEnabled();
+    // The tab itself opens when "Consolidate answers" moves the requirement forward.
+    expect(within(screen.getByRole('tablist', { name: 'Requirement stages' })).getByRole('tab', { name: 'Consolidate' })).toBeDisabled();
   });
 
   it('lets the analyst confirm an answer on the question page', async () => {
