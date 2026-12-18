@@ -282,6 +282,87 @@ def test_anthropic_calls_ignore_any_stored_address(monkeypatch: pytest.MonkeyPat
     assert seen["base_url"] == "https://api.anthropic.com"
 
 
+def _gateway_spec() -> adapters.CallSpec:
+    return adapters.CallSpec(
+        kind="openai_compatible",
+        model_id="m",
+        base_url="https://gw.example.test/v1",
+        api_key="synthetic-test-key",
+        effort=None,
+        max_output_tokens=1000,
+        inference_geo=None,
+        allow_refusal_fallback=False,
+        timeout_seconds=5,
+    )
+
+
+def _failing_post(status: int, content: bytes) -> Any:
+    def post(url: str, **kwargs: Any) -> Any:
+        request = adapters.httpx2.Request("POST", url)
+        return adapters.httpx2.Response(status, content=content, request=request)
+
+    return post
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        # Gemini's OpenAI-compatible endpoint wraps the error in a list.
+        (
+            b'[{"error": {"code": 404, "message": "This model is no longer available."}}]',
+            "The AI provider returned an error (404): This model is no longer available.",
+        ),
+        (
+            b'{"error": {"message": "model\\n  not   found"}}',
+            "The AI provider returned an error (404): model not found",
+        ),
+        # Not a recognised error body: no detail, nothing echoed.
+        (b"<html>Not Found</html>", "The AI provider returned an error (404)"),
+    ],
+)
+def test_gateway_errors_carry_the_provider_message(
+    monkeypatch: pytest.MonkeyPatch, content: bytes, expected: str
+) -> None:
+    monkeypatch.setattr(adapters.httpx2, "post", _failing_post(404, content))
+    with pytest.raises(BusinessRuleError) as caught:
+        adapters.call_model(_gateway_spec(), system="s", prompt="p", schema={}, heuristic=dict)
+    assert str(caught.value) == expected
+
+
+def test_provider_detail_redacts_the_key_and_is_bounded() -> None:
+    body = {"error": {"message": "bad key synthetic-test-key " + "x" * 1000}}
+    detail = adapters.provider_detail(body, "synthetic-test-key")
+    assert detail is not None
+    assert "synthetic-test-key" not in detail
+    assert detail.startswith("bad key [redacted]")
+    assert len(detail) == adapters.MAX_PROVIDER_DETAIL
+
+
+def test_gateway_schema_drops_decoding_limits_but_keeps_structure() -> None:
+    schema = {
+        "title": "Out",
+        "type": "object",
+        "properties": {
+            # A field named like a keyword is a property, not the keyword: kept.
+            "title": {"type": "string", "maxLength": 200, "title": "Title"},
+            "items": {"type": "array", "maxItems": 30, "items": {"type": "integer", "minimum": 0}},
+            "kind": {"enum": ["a", "b"], "default": "a"},
+        },
+        "required": ["title", "items", "kind"],
+        "additionalProperties": False,
+    }
+    assert adapters.gateway_schema(schema) == {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "items": {"type": "array", "items": {"type": "integer"}},
+            "kind": {"enum": ["a", "b"]},
+        },
+        "required": ["title", "items", "kind"],
+        "additionalProperties": False,
+    }
+
+
 def test_gateway_calls_never_follow_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 
