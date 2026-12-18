@@ -304,3 +304,82 @@ def test_gateway_calls_never_follow_redirects(monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(RuntimeError):
         adapters.call_model(spec, system="s", prompt="p", schema={}, heuristic=dict)
     assert seen["follow_redirects"] is False
+
+
+def _routed_model(client: TestClient) -> tuple[dict[str, Any], dict[str, Any]]:
+    p = _provider(client)
+    r = client.patch(f"{A}/providers/{p['id']}", headers=ADMIN, json={"is_enabled": True})
+    _approve(client, r.json()["id"])
+    model = client.post(
+        f"{A}/models",
+        headers=ADMIN,
+        json={"provider_id": p["id"], "model_id": "test-model", "display_name": "Test model"},
+    ).json()
+    routed = client.put(f"{A}/routes/quality_check", headers=ADMIN, json={"model_pk": model["id"]})
+    _approve(client, routed.json()["id"])
+    return p, model
+
+
+def test_routed_models_and_their_provider_cannot_be_deleted(
+    db_client: TestClient, team: Any, keyed: None, db_session: Session
+) -> None:
+    p, model = _routed_model(db_client)
+    r = db_client.delete(f"{A}/models/{model['id']}", headers=ADMIN)
+    assert r.status_code == 409
+    assert "quality check" in r.text
+    r = db_client.delete(f"{A}/providers/{p['id']}", headers=ADMIN)
+    assert r.status_code == 409
+    assert "Route those tasks elsewhere" in r.text
+
+    # Once the task goes back to the local engine, both can go.
+    local = next(
+        m
+        for m in db_client.get(f"{A}/models", headers=ADMIN).json()
+        if m["model_id"] == "heuristic-v1"
+    )
+    db_client.put(f"{A}/routes/quality_check", headers=ADMIN, json={"model_pk": local["id"]})
+    assert db_client.delete(f"{A}/models/{model['id']}", headers=ADMIN).status_code == 204
+    assert db_client.delete(f"{A}/providers/{p['id']}", headers=ADMIN).status_code == 204
+    assert all(x["id"] != p["id"] for x in db_client.get(f"{A}/providers", headers=ADMIN).json())
+    actions = set(db_session.scalars(select(AuditEvent.action)).all())
+    assert {"ai_model.deleted", "ai_provider.deleted"} <= actions
+
+
+def test_deleting_a_provider_removes_its_models_and_cancels_pending_changes(
+    db_client: TestClient, team: Any
+) -> None:
+    p = _provider(db_client)
+    db_client.post(
+        f"{A}/models",
+        headers=ADMIN,
+        json={
+            "provider_id": p["id"],
+            "model_id": "m1",
+            "display_name": "M1",
+            "allow_refusal_fallback": True,
+        },
+    )
+    enable = db_client.patch(
+        f"{A}/providers/{p['id']}", headers=ADMIN, json={"is_enabled": True}
+    ).json()
+    assert db_client.delete(f"{A}/providers/{p['id']}", headers=ADMIN).status_code == 204
+    assert all(m["model_id"] != "m1" for m in db_client.get(f"{A}/models", headers=ADMIN).json())
+    changes = db_client.get(f"{A}/changes", headers=ADMIN).json()
+    assert all(c["status"] == "cancelled" for c in changes)
+    assert _approve(db_client, enable["id"]).status_code == 409
+
+
+def test_local_engine_cannot_be_deleted_and_delete_needs_mfa(
+    db_client: TestClient, team: Any
+) -> None:
+    local = next(
+        p
+        for p in db_client.get(f"{A}/providers", headers=ADMIN).json()
+        if p["kind"] == "local_heuristic"
+    )
+    r = db_client.delete(f"{A}/providers/{local['id']}", headers=ADMIN)
+    assert r.status_code == 409
+    assert "local rules engine" in r.text
+    p = _provider(db_client)
+    no_mfa = as_user("admin@example.test", mfa=False)
+    assert db_client.delete(f"{A}/providers/{p['id']}", headers=no_mfa).status_code == 403

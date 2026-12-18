@@ -122,6 +122,17 @@ One screen per stage under `features/requirements/stages/` (`IntakeScreen`, `Sta
 - Not built: a "test connection" button (it would send a request to the provider; to be added with the first real provider).
 - Test setup: the async wait for UI tests was raised from 1 s to 3 s, because the full parallel run had become timing-sensitive.
 
+## Deleting AI providers and models (added 2026-12-18)
+
+- `DELETE /api/v1/admin/ai/providers/{id}` and `DELETE /api/v1/admin/ai/models/{id}` return 204. They need `ai.configure` and MFA, like every AI admin change.
+- **Refused (409)** while a task is routed to the model, or to any model of the provider ("Route those tasks elsewhere first"). The local rules engine can never be deleted, because it is the fallback for every task.
+- Deleting a provider deletes its models. Pending four-eyes requests for the provider or its models are cancelled with a reason.
+- Each deletion is audited (`ai_provider.deleted` or `ai_model.deleted`) with a snapshot: name, kind, address, secret reference name and model IDs. The secret value is never stored or logged.
+- Usage records keep the provider kind and model name as text, so cost and usage history survive a deletion.
+- No second approver is needed: deleting removes an AI path and doesn't open one.
+- UI: a **Delete** button on each provider and model row, with a confirmation dialog. Rows that are in use show a disabled button with the reason.
+- Tests: `tests/test_ai_admin.py` (routed refusal, cascade and cancellation, local engine, MFA) and `src/test/aiProviders.test.tsx`.
+
 ## Workspace redesign: top bar, header, lifecycle, Intake (added 2026-12-17)
 
 Matches the supplied Intake design. The sidebar is unchanged.
