@@ -149,17 +149,19 @@ function Profile({ view }: { view: AnalysisView }) {
   );
 }
 
-function DraftQuestions({ view, req, can }: { view: AnalysisView } & TabProps) {
+function DraftQuestions({ view, req, can, onChanged }: { view: AnalysisView } & TabProps) {
   const q = view.questions;
   const navigate = useNavigate();
   const action = useAction();
   // Moving on records the stage transition (audited) when the requirement is still behind it.
+  // The workspace must then reload the requirement: with its old stage it still treats
+  // Stakeholders as locked and stays on this screen.
   const next = () =>
     void action.run(
       () => (can('requirement.edit') && !req.is_locked
         ? advanceTo(req, 'stakeholders', 'AI analysis reviewed', endpoints.move)
         : Promise.resolve()),
-      () => navigate('?tab=stakeholders'),
+      () => { onChanged(); void navigate('?tab=stakeholders'); },
     );
   return (
     <Card>

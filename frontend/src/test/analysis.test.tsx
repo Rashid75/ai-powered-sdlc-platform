@@ -90,6 +90,25 @@ describe('AI analysis screen', () => {
     expect(screen.getByText("'Fast' is not measurable")).toBeInTheDocument();
   });
 
+  it('moves on to Stakeholders once the requirement has advanced', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit', 'stakeholder.manage']);
+    vi.spyOn(endpoints, 'analysis').mockResolvedValue(VIEW);
+    // The server moves the requirement; only a reload shows the workspace its new stage.
+    vi.spyOn(endpoints, 'requirement')
+      .mockResolvedValueOnce(REQ)
+      .mockResolvedValue({ ...REQ, stage: 'stakeholders' });
+    const move = vi.spyOn(endpoints, 'move').mockResolvedValue({ stage: 'stakeholders', status: 'draft' });
+    const stakeholders = vi.spyOn(endpoints, 'stakeholders').mockReturnValue(new Promise(() => {}));
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=analysis');
+
+    await user.click(await screen.findByRole('button', { name: 'Next: assign stakeholders' }));
+
+    expect(move).toHaveBeenCalledWith('r1', 'stakeholders', 'AI analysis reviewed');
+    await vi.waitFor(() => expect(stakeholders).toHaveBeenCalledWith('r1'));
+    expect(screen.queryByText('Draft questions ready')).not.toBeInTheDocument();
+  });
+
   it('asks a stakeholder about a finding and dismisses another', async () => {
     vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit', 'stakeholder.manage']);
     vi.spyOn(endpoints, 'analysis').mockResolvedValue(VIEW);
