@@ -118,7 +118,8 @@ export function NotificationsButton() {
                   if (n.link) void navigate(n.link);
                 }}>
                 {!n.read_at && <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'primary.main', mr: 1.25, flexShrink: 0 }} />}
-                <ListItemText primary={n.title} secondary={new Date(n.created_at).toLocaleString()}
+                <ListItemText primary={n.title}
+                  secondary={<>{n.body && <Box component="span" sx={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap', color: 'text.primary' }}>{n.body}</Box>}{new Date(n.created_at).toLocaleString()}</>}
                   slotProps={{ primary: { sx: { fontWeight: n.read_at ? 400 : 600 } } }} sx={{ ml: n.read_at ? 2.25 : 0 }} />
               </ListItemButton>
             ))}

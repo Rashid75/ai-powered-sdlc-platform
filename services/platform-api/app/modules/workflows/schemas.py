@@ -115,3 +115,28 @@ class HandoffOut(BaseModel):
     notes: str | None
     created_at: datetime
     created_by: UUID
+
+
+class ChangeResolveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    done: bool = True
+    resolution: Note | None = None
+
+
+class ChangeRequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    review_id: UUID
+    version_label: str
+    stage: str
+    text: str
+    status: str
+    resolution: str | None
+    resolved_by: UUID | None
+    resolved_by_name: str | None = None
+    resolved_at: datetime | None
+    created_by: UUID
+    requested_by_name: str | None = None
+    created_at: datetime

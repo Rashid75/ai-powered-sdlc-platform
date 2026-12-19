@@ -352,6 +352,23 @@ export interface Review {
   comment: string | null;
   mfa_verified: boolean;
   decided_at: string | null;
+  created_at?: string;
+}
+
+/** One change asked for in a "Request changes" comment (one per line), ticked off by an editor. */
+export interface ChangeRequest {
+  id: Uuid;
+  review_id: Uuid;
+  version_label: string;
+  /** review (Validate) or signoff (Approve). */
+  stage: string;
+  text: string;
+  status: 'open' | 'done';
+  resolution: string | null;
+  resolved_by_name: string | null;
+  resolved_at: string | null;
+  requested_by_name: string | null;
+  created_at: string;
 }
 
 export interface Transition {
@@ -418,6 +435,8 @@ export interface Dashboard {
 export interface Notification {
   id: Uuid;
   title: string;
+  /** Extra detail, e.g. the reason given for rejecting or requesting changes. */
+  body?: string | null;
   link: string | null;
   read_at: string | null;
   created_at: string;

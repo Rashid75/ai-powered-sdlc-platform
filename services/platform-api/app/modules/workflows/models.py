@@ -62,3 +62,25 @@ class Handoff(AuditedEntity, Base):
     version_label: Mapped[str] = mapped_column(String(10), nullable=False)
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
+
+
+class ChangeRequest(AuditedEntity, Base):
+    """One change a reviewer or approver asked for ("Request changes"): each line of their
+    comment becomes a checklist item the editor ticks off, with a note of what was changed."""
+
+    __tablename__ = "change_requests"
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'done')", name="status"),
+        {"schema": SCHEMA},
+    )
+
+    requirement_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    project_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    review_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    version_label: Mapped[str] = mapped_column(String(10), nullable=False)
+    stage: Mapped[str] = mapped_column(String(10), nullable=False)  # review | signoff
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, server_default="open")
+    resolution: Mapped[str | None] = mapped_column(Text)
+    resolved_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

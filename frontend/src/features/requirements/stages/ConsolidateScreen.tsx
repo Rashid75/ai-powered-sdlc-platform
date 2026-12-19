@@ -3,8 +3,10 @@ import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Chip from '@mui/material/Chip';
+import CircularProgress from '@mui/material/CircularProgress';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
+import LinearProgress from '@mui/material/LinearProgress';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
@@ -17,6 +19,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { endpoints } from '../../../shared/api/endpoints';
+import { ApiError } from '../../../shared/api/errors';
 import type { Conflict, Decision, Item, Member, Question } from '../../../shared/api/types';
 import { useApi } from '../../../shared/api/useApi';
 import { ActionError, Empty, Loadable, Section } from '../../../shared/ui/common';
@@ -167,10 +170,31 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
   const openConflicts = data.conflicts.filter((c) => c.status === 'open');
   const unresolved = data.questions.filter((q) => ['open', 'answered'].includes(q.status)).length;
   const editable = can('requirement.edit') && !req.is_locked && !['in_review', 'approved', 'rejected'].includes(req.status);
+  const [writing, setWriting] = useState(false);
+  // A specification already exists: open it instead of asking the AI again (Regenerate is on Generate).
+  const generated = data.items.some((i) => i.confirmation_state !== 'rejected');
+  const openSpec = () =>
+    void action.run(
+      () => advanceTo(req, 'generation', 'Consolidated; opening the specification', endpoints.move),
+      () => { onChanged(); navigate('?tab=generate'); },
+    );
+  // Stay here while the AI writes the specification; open Generate only once it is there.
   const generate = () =>
     void action.run(async () => {
-      await advanceTo(req, 'generation', 'Consolidated; generating the specification', endpoints.move);
-      await endpoints.runAgent(req.id, 'requirement_engineer');
+      setWriting(true);
+      try {
+        await advanceTo(req, 'generation', 'Consolidated; generating the specification', endpoints.move);
+        let run = await endpoints.runAgent(req.id, 'requirement_engineer');
+        while (['queued', 'running'].includes(run.status)) {
+          await new Promise((done) => window.setTimeout(done, 1500));
+          run = await endpoints.agentRun(run.id);
+        }
+        if (run.status !== 'succeeded') {
+          throw new ApiError(0, 'generation_failed', `Generating the specification failed: ${run.error ?? 'no reason given'}`, null, null);
+        }
+      } finally {
+        setWriting(false);
+      }
     }, () => { onChanged(); navigate('?tab=generate'); });
   return (
     <Stack spacing={2}>
@@ -205,11 +229,23 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
           </Stack>
         </Grid>
       </Grid>
+      {writing && (
+        <Alert severity="info" icon={false} role="status">
+          <Typography variant="body2" sx={{ mb: 1 }}>
+            AI is writing the specification from the confirmed answers: user stories, acceptance criteria, requirements,
+            rules and edge cases. This usually takes 10 to 30 seconds; Generate opens when it is done.
+          </Typography>
+          <LinearProgress aria-label="AI is writing the specification" />
+        </Alert>
+      )}
       <ActionError error={action.error} />
       <StageFooter summary={openConflicts.length > 0 ? `${openConflicts.length} open conflict(s) block approval until decided.` : 'No open conflicts.'}>
         <Button onClick={() => navigate('?tab=discovery')}>Back to questions</Button>
         {editable && can('requirement.analyze') && (
-          <Button variant="contained" disabled={action.busy} onClick={generate}>Generate spec</Button>
+          <Button variant="contained" disabled={action.busy} onClick={generated ? openSpec : generate}
+            startIcon={writing ? <CircularProgress size={16} color="inherit" /> : undefined}>
+            {writing ? 'Writing…' : generated ? 'Open specification' : action.error ? 'Try again' : 'Generate spec'}
+          </Button>
         )}
       </StageFooter>
     </Stack>

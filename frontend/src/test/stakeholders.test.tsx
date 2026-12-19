@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { endpoints } from '../shared/api/endpoints';
-import type { Assignment, Me, Member, Question, Requirement, StakeholderOverview } from '../shared/api/types';
+import type { AgentRun, Assignment, Item, Me, Member, Question, Requirement, StakeholderOverview } from '../shared/api/types';
 import { renderApp } from './renderApp';
 
 vi.mock('../shared/api/system', () => ({
@@ -169,6 +169,141 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Send reminders' }));
     expect(remind).toHaveBeenCalledWith('r1', ['q1']);
+  });
+
+  it('adds a question on the board and sends it straight to the chosen person', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'requirement.edit']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open')]);
+    vi.spyOn(endpoints, 'templates').mockResolvedValue([]);
+    const create = vi.spyOn(endpoints, 'createQuestion').mockResolvedValue(question('q7', 'Q-07', 'draft'));
+    const send = vi.spyOn(endpoints, 'sendQuestions').mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=questions');
+
+    await user.click(await screen.findByRole('button', { name: '+ Add question' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add your own question' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Question' }), 'Must the PDF be in Arabic too?');
+    // Sending needs a person; a draft does not.
+    expect(within(dialog).getByRole('button', { name: 'Add and send' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Save as draft' })).toBeEnabled();
+    await user.click(within(dialog).getByRole('combobox', { name: 'Who should answer (optional)' }));
+    await user.click(await screen.findByRole('option', { name: /Quinn Tester/ }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /Mandatory/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Add and send' }));
+    expect(create).toHaveBeenCalledWith('r1', {
+      text: 'Must the PDF be in Arabic too?', rationale: null, section: null, owner_id: 'u-qa', options: [], is_mandatory: true,
+    });
+    await waitFor(() => expect(send).toHaveBeenCalledWith('r1', ['q7']));
+    expect(await screen.findByText('Sent Q-07 to Quinn Tester.')).toBeInTheDocument();
+  });
+
+  it('sends unsent drafts from the board without leaving it', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'requirement.edit']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([
+      question('q1', 'Q-01', 'open'), question('q2', 'Q-02', 'draft'), question('q3', 'Q-03', 'draft'),
+    ]);
+    const plan = vi.spyOn(endpoints, 'sendPlan').mockResolvedValue({ sent: 2, recipients: 1, unassigned: [] });
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=questions');
+
+    expect(await screen.findByText(/2 draft questions have not been sent yet/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review first' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send now' }));
+    await waitFor(() => expect(plan).toHaveBeenCalledWith('r1', ['a1', 'a2', 'a3']));
+    expect(await screen.findByText('Sent 2 questions to 1 person.')).toBeInTheDocument();
+  });
+
+  it('reviews drafts on the board: shows who each goes to, keeps unticked ones, sends the rest', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'requirement.edit']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([
+      question('q1', 'Q-01', 'open'),
+      question('q2', 'Q-02', 'draft', { owner_id: null, owner_name: null, suggested_role: 'qa_engineer' }),
+      question('q3', 'Q-03', 'draft'),
+    ]);
+    const update = vi.spyOn(endpoints, 'updateQuestion').mockResolvedValue(question('q2', 'Q-02', 'draft'));
+    const send = vi.spyOn(endpoints, 'sendQuestions').mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=questions');
+
+    await user.click(await screen.findByRole('button', { name: 'Review first' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Review drafts before sending' });
+    // A draft with no person shows who its role routes it to.
+    expect(await within(dialog).findByText('Picked by role: Qa engineer')).toBeInTheDocument();
+    expect(within(dialog).getByRole('combobox', { name: 'Person for Q-02' })).toHaveTextContent('Quinn Tester');
+    expect(within(dialog).getByRole('combobox', { name: 'Person for Q-03' })).toHaveTextContent('Sam Secure');
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Send Q-03' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Send 1 question' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith('r1', ['q2']));
+    expect(update).toHaveBeenCalledWith('r1', 'q2', { owner_id: 'u-qa' });
+    expect(await screen.findByText('Sent Q-02 to Quinn Tester.')).toBeInTheDocument();
+  });
+
+  it('hides Add question from people who cannot manage stakeholders', async () => {
+    signIn(me('u-qa', 'Quinn Tester'), ['question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open')]);
+    renderApp('/requirements/r1?tab=questions');
+    expect(await screen.findByText('Q-01')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Add question' })).not.toBeInTheDocument();
+  });
+
+  describe('Generate spec on Consolidate', () => {
+    const run = (status: string, extra: Partial<AgentRun> = {}): AgentRun => ({
+      id: 'run1', agent_key: 'requirement_engineer', status, provider_kind: 'openai_compatible', model_id: 'gemini',
+      summary: null, error: null, input_tokens: 0, output_tokens: 0, created_at: '2026-12-19T05:00:00Z', ...extra,
+    });
+    const story = { id: 'i1', item_type: 'user_story', key: 'US-001', title: 'Download', body: {}, section: null,
+      confirmation_state: 'ai_suggestion', origin: 'ai', parent_id: null, confidence: 1, confirmed_by_name: null,
+      created_by: 'u-ba', sources: [] } as Item;
+    beforeEach(() => {
+      signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'requirement.edit', 'requirement.analyze']);
+      // The requirement reloads at the stage the move took it to.
+      let stage = 'consolidation';
+      vi.spyOn(endpoints, 'requirement').mockImplementation(() => Promise.resolve({ ...REQ, stage }));
+      vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'confirmed')]);
+      vi.spyOn(endpoints, 'conflicts').mockResolvedValue([]);
+      vi.spyOn(endpoints, 'decisions').mockResolvedValue([]);
+      vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+      vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
+      vi.spyOn(endpoints, 'move').mockImplementation(() => {
+        stage = 'generation';
+        return Promise.resolve({ stage, status: 'draft' });
+      });
+    });
+
+    it('stays on Consolidate with a loader until the AI has written the spec, then opens Generate', async () => {
+      vi.spyOn(endpoints, 'items').mockResolvedValue([]);
+      const start = vi.spyOn(endpoints, 'runAgent').mockResolvedValue(run('queued'));
+      vi.spyOn(endpoints, 'agentRun').mockResolvedValue(run('succeeded'));
+      const user = userEvent.setup();
+      renderApp('/requirements/r1?tab=consolidate');
+
+      await user.click(await screen.findByRole('button', { name: 'Generate spec' }));
+      expect(await screen.findByRole('progressbar', { name: 'AI is writing the specification' })).toBeInTheDocument();
+      expect(start).toHaveBeenCalledWith('r1', 'requirement_engineer');
+      expect(await screen.findByRole('tab', { name: /User stories/ }, { timeout: 4000 })).toBeInTheDocument();
+    });
+
+    it('shows why when the AI fails, and stays on Consolidate', async () => {
+      vi.spyOn(endpoints, 'items').mockResolvedValue([]);
+      vi.spyOn(endpoints, 'runAgent').mockResolvedValue(run('failed', { error: 'The AI provider returned an error (503)' }));
+      const user = userEvent.setup();
+      renderApp('/requirements/r1?tab=consolidate');
+
+      await user.click(await screen.findByRole('button', { name: 'Generate spec' }));
+      expect(await screen.findByText(/Generating the specification failed: The AI provider returned an error \(503\)/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    });
+
+    it('opens an existing spec without asking the AI again', async () => {
+      vi.spyOn(endpoints, 'items').mockResolvedValue([story]);
+      const start = vi.spyOn(endpoints, 'runAgent');
+      const user = userEvent.setup();
+      renderApp('/requirements/r1?tab=consolidate');
+
+      await user.click(await screen.findByRole('button', { name: 'Open specification' }));
+      expect(await screen.findByRole('tab', { name: /User stories · 1/ })).toBeInTheDocument();
+      expect(start).not.toHaveBeenCalled();
+    });
   });
 
   it('enables Consolidate answers once every question is confirmed, and redirects a locked link', async () => {

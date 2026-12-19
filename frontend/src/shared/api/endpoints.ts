@@ -19,6 +19,7 @@ import type {
   DirectoryUser,
   DocumentInfo,
   Finding,
+  ChangeRequest,
   Gate,
   Item,
   Me,
@@ -102,6 +103,7 @@ export const endpoints = {
   updateRequirement: (id: string, body: Record<string, unknown>) => patch<Requirement>(r(id), body),
   items: (id: string) => get<Item[]>(`${r(id)}/items`),
   createItem: (id: string, body: Record<string, unknown>) => post<Item>(`${r(id)}/items`, body),
+  updateItem: (id: string, itemId: string, body: Record<string, unknown>) => patch<Item>(`${r(id)}/items/${itemId}`, body),
   confirmItems: (id: string, itemIds: string[], note?: string) =>
     post(`${r(id)}/items/confirm`, { item_ids: itemIds, note }),
   rejectItems: (id: string, itemIds: string[], reason: string) =>
@@ -196,6 +198,9 @@ export const endpoints = {
     post<Review>(`${r(id)}/reviews/${reviewId}/decision`, { decision, comment, checklist }),
   reportMissing: (id: string, reviewId: string, body: Record<string, unknown>) =>
     post<Review>(`${r(id)}/reviews/${reviewId}/missing`, body),
+  changeRequests: (id: string) => get<ChangeRequest[]>(`${r(id)}/change-requests`),
+  resolveChange: (id: string, changeId: string, done: boolean, resolution?: string) =>
+    post<ChangeRequest>(`${r(id)}/change-requests/${changeId}`, { done, resolution }),
   handoff: (id: string, notes?: string) => post(`${r(id)}/handoff`, { notes }),
   handoffs: (id: string) => get<Handoff[]>(`${r(id)}/handoffs`),
 

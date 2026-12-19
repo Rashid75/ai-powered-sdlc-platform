@@ -37,6 +37,8 @@ def read_template(session: Session, rid: UUID) -> dict[str, Any]:
 
 
 def read_items(session: Session, rid: UUID) -> list[dict[str, Any]]:
+    items = requirements.list_items(session, rid)
+    keys = {i.id: i.key for i in items}
     return [
         {
             "key": i.key,
@@ -47,9 +49,12 @@ def read_items(session: Session, rid: UUID) -> list[dict[str, Any]]:
             "state": i.confirmation_state,
             "id": str(i.id),
             "parent_id": str(i.parent_id) if i.parent_id else None,
+            # Readable traceability: the story an item belongs to, and how many answers,
+            # decisions or documents it cites.
+            "parent_key": keys.get(i.parent_id) if i.parent_id else None,
             "source_count": i.source_count,
         }
-        for i in requirements.list_items(session, rid)
+        for i in items
     ]
 
 

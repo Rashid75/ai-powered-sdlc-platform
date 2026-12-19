@@ -20,6 +20,7 @@ import { useApi } from '../../shared/api/useApi';
 import { ActionError, Empty, Loadable } from '../../shared/ui/common';
 import { useAction } from '../../shared/ui/useAction';
 import { advanceTo, type TabProps } from './shared';
+import { AddQuestion } from './stages/AddQuestion';
 
 type Finding = AnalysisView['findings'][number];
 
@@ -119,8 +120,8 @@ function Findings({ view, ...props }: { view: AnalysisView } & TabProps) {
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Stack direction="row" sx={{ justifyContent: 'space-between', gap: 2, py: 0.75, alignItems: 'center' }}>
-      <Typography color="text.secondary">{label}</Typography>
-      <Box sx={{ textAlign: 'right', fontWeight: 600 }}>{children}</Box>
+      <Typography color="text.secondary" sx={{ flexShrink: 0 }}>{label}</Typography>
+      <Box sx={{ textAlign: 'right', fontWeight: 600, minWidth: 0 }}>{children}</Box>
     </Stack>
   );
 }
@@ -135,7 +136,8 @@ function Profile({ view }: { view: AnalysisView }) {
         <Row label="Impact">
           {p.impact
             ? <Chip size="small" color={p.impact === 'high' ? 'error' : p.impact === 'medium' ? 'warning' : 'default'}
-                variant="outlined" label={`${p.impact[0]?.toUpperCase()}${p.impact.slice(1)}${p.impact_reason ? ` · ${p.impact_reason}` : ''}`} />
+                variant="outlined" sx={{ height: 'auto', maxWidth: '100%', '& .MuiChip-label': { whiteSpace: 'normal', py: 0.5 } }}
+                label={`${p.impact[0]?.toUpperCase()}${p.impact.slice(1)}${p.impact_reason ? ` · ${p.impact_reason}` : ''}`} />
             : '—'}
         </Row>
         <Row label="Systems">{p.systems.length ? p.systems.join(', ') : 'None detected'}</Row>
@@ -149,7 +151,7 @@ function Profile({ view }: { view: AnalysisView }) {
   );
 }
 
-function DraftQuestions({ view, req, can, onChanged }: { view: AnalysisView } & TabProps) {
+function DraftQuestions({ view, req, can, onChanged, onAdded }: { view: AnalysisView; onAdded: () => void } & TabProps) {
   const q = view.questions;
   const navigate = useNavigate();
   const action = useAction();
@@ -176,6 +178,9 @@ function DraftQuestions({ view, req, can, onChanged }: { view: AnalysisView } & 
         <Button fullWidth variant="contained" size="large" disabled={action.busy} onClick={next}>
           Next: assign stakeholders
         </Button>
+        {can('stakeholder.manage') && !req.is_locked && (
+          <Stack sx={{ mt: 1 }}><AddQuestion req={req} onAdded={onAdded} fullWidth /></Stack>
+        )}
         <ActionError error={action.error} />
       </CardContent>
     </Card>
@@ -251,6 +256,18 @@ export function AnalysisScreen(props: TabProps) {
                     )}
                     {run.status === 'failed' && <ActionError error={action.error} />}
                     {run.summary && run.status === 'succeeded' && <Typography sx={{ fontSize: 17 }}>{run.summary}</Typography>}
+                    {run.status === 'succeeded' && can('requirement.analyze') && !req.is_locked && (
+                      <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <Button variant="outlined" size="small" disabled={action.busy}
+                          onClick={() => void action.run(() => endpoints.runAgent(req.id, 'requirement_analyst'), refresh)}>
+                          Re-run analysis
+                        </Button>
+                        <Typography variant="caption" color="text.secondary">
+                          Adds only new findings and questions; what is already here stays.
+                        </Typography>
+                      </Stack>
+                    )}
+                    {run.status === 'succeeded' && <ActionError error={action.error} />}
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
                       Suggestions only: nothing here is confirmed until a person reviews it.
                       {' '}{local ? 'Produced by the built-in rules (no external model).' : `Model ${run.model_id ?? 'unknown'}`} · prompt {run.prompt_version}
@@ -263,7 +280,7 @@ export function AnalysisScreen(props: TabProps) {
             <Grid size={{ xs: 12, lg: 4 }}>
               <Stack spacing={3}>
                 <Profile view={view} />
-                <DraftQuestions view={view} {...props} />
+                <DraftQuestions view={view} {...props} onAdded={refresh} />
               </Stack>
             </Grid>
           </Grid>

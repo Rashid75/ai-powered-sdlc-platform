@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { endpoints } from '../shared/api/endpoints';
-import type { Gate, Item, Me, Requirement, Review } from '../shared/api/types';
+import type { ChangeRequest, Gate, Item, Me, Requirement, Review } from '../shared/api/types';
 import { renderApp } from './renderApp';
 
 vi.mock('../shared/api/system', () => ({
@@ -81,8 +81,40 @@ describe('Requirement workflow screens', () => {
     // A locked requirement under review cannot be resubmitted from the UI.
     expect(screen.queryByRole('button', { name: 'Request sign-off' })).not.toBeInTheDocument();
 
+    // The comment is a multi-line box: each line becomes a requested change.
+    const comment = screen.getByRole('textbox', { name: /Comment \(required/ });
+    expect(comment.tagName).toBe('TEXTAREA');
+    expect(screen.getByText(/each becomes a checklist item/)).toBeInTheDocument();
+
     await user.click(screen.getByRole('button', { name: 'Approve' }));
     expect(decide).toHaveBeenCalledWith('r1', 'rv1', 'approved', undefined);
+  });
+
+  it('lists requested changes on Generate and ticks one off with what changed', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'changes_requested', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit']);
+    const change: ChangeRequest = {
+      id: 'c1', review_id: 'rv1', version_label: '0.2', stage: 'signoff', text: 'Rename US-002',
+      status: 'open', resolution: null, resolved_by_name: null, resolved_at: null,
+      requested_by_name: 'Omar Owner', created_at: '2026-12-01T10:00:00Z',
+    };
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([change]);
+    const resolve = vi.spyOn(endpoints, 'resolveChange').mockResolvedValue({ ...change, status: 'done', resolution: 'Renamed it' });
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=generate');
+
+    expect(await screen.findByText('Requested changes · 0 of 1 done')).toBeInTheDocument();
+    expect(screen.getByText('Asked by Omar Owner in sign-off of v0.2')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Done: Rename US-002' }));
+    const done = screen.getByRole('button', { name: 'Mark done' });
+    expect(done).toBeDisabled();
+    await user.type(screen.getByRole('textbox', { name: 'What did you change?' }), 'Renamed it');
+    await user.click(done);
+    expect(resolve).toHaveBeenCalledWith('r1', 'c1', true, 'Renamed it');
   });
   it('blocks confirming suggestions from an AI run you started', async () => {
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
@@ -165,5 +197,110 @@ describe('Requirement workflow screens', () => {
     await user.click(screen.getByRole('radio', { name: 'No · straight to build' }));
     await user.click(screen.getByRole('button', { name: 'Hand off package' }));
     expect(handoff).toHaveBeenCalledWith('r1', 'Next step: Straight to build');
+  });
+});
+
+describe('Editing a requirement item', () => {
+  beforeEach(() => {
+    vi.mocked(endpoints.authConfig).mockResolvedValue({ mode: 'local', dev_users: [] });
+    vi.mocked(endpoints.me).mockResolvedValue({ ...ME, user: { ...ME.user, id: 'u-ba', display_name: 'Bilal Analyst' } });
+  });
+
+  it('edits a confirmed story and warns it goes back to draft', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'ba@example.test');
+    const story: Item = {
+      id: 'i1', item_type: 'user_story', key: 'US-002', title: 'Audit every download',
+      body: { as_a: 'auditor', i_want: 'downloads logged', so_that: 'we can prove access' }, section: null,
+      confirmation_state: 'stakeholder_confirmed', origin: 'ai', parent_id: null, confidence: 0.9,
+      confirmed_by_name: 'Omar Owner', created_by: 'u-ba', sources: [],
+    };
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'changes_requested', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue([story]);
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit']);
+    const update = vi.spyOn(endpoints, 'updateItem').mockResolvedValue({ ...story, confirmation_state: 'draft' });
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=items');
+
+    await user.click(await screen.findByRole('button', { name: 'Edit US-002' }));
+    expect(screen.getByText(/back to draft/)).toBeInTheDocument();
+    const title = screen.getByRole('textbox', { name: 'Title' });
+    await user.clear(title);
+    await user.type(title, 'Compliance officer audits every download');
+    const asA = screen.getByRole('textbox', { name: 'As a' });
+    await user.clear(asA);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.type(asA, 'compliance officer');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(update).toHaveBeenCalledWith('r1', 'i1', {
+      title: 'Compliance officer audits every download',
+      body: { as_a: 'compliance officer', i_want: 'downloads logged', so_that: 'we can prove access' },
+    });
+  }, 20000);
+});
+
+describe('Validate after a second review round', () => {
+  it('shows each reviewer their newest review, not the old changes request', async () => {
+    vi.mocked(endpoints.authConfig).mockResolvedValue({ mode: 'local', dev_users: [] });
+    vi.mocked(endpoints.me).mockResolvedValue(ME);
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'validation', is_locked: false });
+    // Newest first, as the API lists them.
+    vi.spyOn(endpoints, 'reviews').mockResolvedValue([
+      { ...REVIEW, id: 'rv2', kind: 'review', created_at: '2026-12-02T10:00:00Z' },
+      { ...REVIEW, id: 'rv1', kind: 'review', decision: 'changes_requested', comment: 'Rename US-002', created_at: '2026-12-01T10:00:00Z' },
+    ]);
+    vi.spyOn(endpoints, 'items').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'members').mockResolvedValue([]);
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['review.submit']);
+    renderApp('/requirements/r1?tab=validate');
+
+    expect(await screen.findByRole('button', { name: 'Approve from Product owner' })).toBeInTheDocument();
+    expect(screen.getByText('Product owner · Omar Owner · Pending')).toBeInTheDocument();
+    expect(screen.queryByText('Rename US-002')).not.toBeInTheDocument();
+  });
+});
+
+describe('Rejecting at sign-off', () => {
+  beforeEach(() => {
+    vi.mocked(endpoints.authConfig).mockResolvedValue({ mode: 'local', dev_users: [] });
+    vi.mocked(endpoints.me).mockResolvedValue(ME);
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    vi.spyOn(endpoints, 'gate').mockResolvedValue(GATE);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+  });
+
+  it('asks to confirm, with the reason, before rejecting permanently', async () => {
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue(REQ);
+    vi.spyOn(endpoints, 'reviews').mockResolvedValue([REVIEW]);
+    const decide = vi.spyOn(endpoints, 'decide').mockResolvedValue({ ...REVIEW, decision: 'rejected' });
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=approve');
+
+    await user.click(await screen.findByRole('button', { name: 'Reject' }));
+    expect(screen.getByText('Reject v0.2 permanently?')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reject permanently' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(decide).not.toHaveBeenCalled();
+
+    await user.type(await screen.findByRole('textbox', { name: /Comment \(required/ }), 'Out of scope for 2027');
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByText(/Out of scope for 2027/, { selector: 'p' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reject permanently' }));
+    expect(decide).toHaveBeenCalledWith('r1', 'rv1', 'rejected', 'Out of scope for 2027');
+  });
+
+  it('shows who rejected it, when and why on every tab', async () => {
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, status: 'rejected', is_locked: false });
+    vi.spyOn(endpoints, 'reviews').mockResolvedValue([{
+      ...REVIEW, kind: 'signoff', decision: 'rejected', comment: 'Out of scope for 2027\nReplaced by REQ-004',
+      decided_at: '2026-12-19T10:00:00Z', mfa_verified: true,
+    }]);
+    renderApp('/requirements/r1?tab=approve');
+
+    expect(await screen.findByText(/Rejected at sign-off by Omar Owner \(Product owner\) on/)).toBeInTheDocument();
+    const alert = screen.getAllByRole('alert').find((a) => a.textContent?.includes('Rejected at sign-off'));
+    expect(alert).toHaveTextContent('Out of scope for 2027');
+    expect(alert).toHaveTextContent('Replaced by REQ-004');
+    expect(alert).toHaveTextContent('create a new requirement');
   });
 });

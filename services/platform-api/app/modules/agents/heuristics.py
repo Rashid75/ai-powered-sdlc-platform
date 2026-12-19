@@ -530,16 +530,22 @@ def quality(ctx: dict[str, Any]) -> dict[str, Any]:
             {"severity": "medium", "item_key": None, "text": f"Duplicate item: '{t[:80]}'"}
         )
     consistency = 100 - min(100, 20 * len(dupes))
-    linked = {
-        link["from_item_id"]
-        for link in links
-        if link["target_kind"] in ("test_case", "external_issue")
-    }
-    traceability = (
-        round(100 * sum(1 for c in criteria if c["id"] in linked) / len(criteria))
-        if criteria
-        else 0
-    )
+    # In the requirement phase an item is traced when it cites a source (answer, decision,
+    # document) and, for an acceptance criterion, hangs under its story. Links to tests or Jira
+    # issues only exist after handoff, so they are not expected here.
+    traced = [
+        i
+        for i in items
+        if (i.get("source_count") or 0) > 0
+        and (i["type"] != "acceptance_criterion" or i.get("parent_id"))
+    ]
+    for i in items:
+        if i not in traced:
+            issues.append(
+                {"severity": "low", "item_key": i["key"], "text": "Cites no source or story"}
+            )
+    traceability = round(100 * len(traced) / len(items)) if items else 0
+    linked = {link["from_item_id"] for link in links}
     unconfirmed = [i for i in items if i["state"] in ("ai_suggestion", "draft")]
     for i in unconfirmed:
         issues.append(
@@ -568,13 +574,13 @@ def quality(ctx: dict[str, Any]) -> dict[str, Any]:
     }
     overall = round(sum(dims[k] * w for k, w in weights.items()) / 100)
     stories_ok = sum(1 for s in stories if s["id"] in with_ac)
-    criteria_ok = sum(1 for c in criteria if c["id"] in linked)
     comments = {
         "completeness": f"{len(covered & sections)}/{len(sections)} mandatory sections confirmed",
         "clarity": f"{len(vague)} items with ambiguous terms",
         "testability": f"{stories_ok}/{len(stories)} stories have criteria",
         "consistency": f"{len(dupes)} duplicates",
-        "traceability": f"{criteria_ok}/{len(criteria)} criteria linked to tests",
+        "traceability": f"{len(traced)}/{len(items)} items cite their source"
+        + (f"; {len(linked)} linked downstream" if linked else ""),
         "confirmation": f"{len(unconfirmed)} items awaiting confirmation",
     }
     return {

@@ -18,6 +18,7 @@ import {
   type TabProps,
 } from './shared';
 import { ApproveScreen } from './stages/ApproveScreen';
+import { RejectedBanner } from './stages/RejectedBanner';
 import { ConsolidateScreen } from './stages/ConsolidateScreen';
 import { DiscoveryScreen } from './stages/DiscoveryScreen';
 import { GenerateScreen } from './stages/GenerateScreen';
@@ -101,7 +102,7 @@ function Workspace() {
             <RequirementHeader req={req} onOpen={open} />
             <Lifecycle req={req} viewing={stage} locked={locked} why={why}
               onPick={(s) => open(STAGE_VIEW[s] ?? 'intake')} />
-            {req.status === 'rejected' && <Alert severity="error">This requirement was rejected at sign-off.</Alert>}
+            {req.status === 'rejected' && <RejectedBanner reqId={req.id} />}
             {blocked && askedStage && (
               <Alert severity="info">
                 {STAGE_LABELS[askedStage]} {why(askedStage)}.

@@ -8,6 +8,7 @@ Sign-off: one approved review per template approval role, by a named person hold
 with MFA, who is not the requirement owner (maker-checker) and signs for one role only.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from uuid import UUID
@@ -24,7 +25,7 @@ from app.modules.policies import contracts as policies
 from app.modules.requirements import contracts as requirements
 from app.modules.requirements.contracts import RequirementSummary
 from app.modules.stakeholders import contracts as stakeholders
-from app.modules.workflows.models import Handoff, Review, Transition
+from app.modules.workflows.models import ChangeRequest, Handoff, Review, Transition
 from app.shared.actor import Actor
 
 STAGES = (
@@ -134,6 +135,7 @@ def evaluate_gate(session: Session, req: RequirementSummary) -> list[Check]:
             f"{sum(1 for s in stories if s.id not in with_ac)} stories without criteria",
         ),
         Check("quality", "Quality score at or above the template minimum", q_ok, q_detail),
+        _changes_check(session, req.id),
         _reviews_check(session, req),
     ]
 
@@ -154,6 +156,16 @@ def latest_reviews(session: Session, req: RequirementSummary) -> list[Review]:
     for r in rows:
         latest[r.reviewer_id] = r
     return list(latest.values())
+
+
+def _changes_check(session: Session, requirement_id: UUID) -> Check:
+    open_ = len(open_changes(session, requirement_id))
+    return Check(
+        "changes",
+        "All requested changes addressed",
+        open_ == 0,
+        f"{open_} requested changes still open" if open_ else "None open",
+    )
 
 
 def _reviews_check(session: Session, req: RequirementSummary) -> Check:
@@ -219,6 +231,11 @@ def send_for_review(
     if req.status in ("in_review", "approved", "rejected"):
         raise BusinessRuleError(f"{req.key} is {req.status.replace('_', ' ')}")
     _require_elicitation_done(session, req.id)
+    pending_changes = open_changes(session, req.id)
+    if pending_changes:
+        raise BusinessRuleError(
+            f"Tick off the {len(pending_changes)} requested changes first, noting what you changed"
+        )
     if not any(i.item_type == "user_story" for i in requirements.list_items(session, req.id)):
         raise BusinessRuleError("Generate the specification (at least one user story) first")
     template = policies.get_template(session, req.template_id)
@@ -461,6 +478,8 @@ def decide(
     if decision == "approved":
         _maybe_complete(session, actor, req)
     else:
+        if decision == "changes_requested":
+            _record_changes(session, actor, req, review, comment or "")
         _close_round(session, actor, req, decision, comment or "")
     return review
 
@@ -518,6 +537,7 @@ def _decide_review(
         select(Review).where(Review.requirement_id == req.id, Review.decision == "pending")
     ):
         r.decision = "cancelled"
+    _record_changes(session, actor, req, review, comment or "")
     requirements.reopen_draft(session, actor, req.id)
     _log(session, actor, req, "generation", "changes_requested", comment or "Changes requested")
     notifications.notify(
@@ -526,6 +546,7 @@ def _decide_review(
         [req.owner_id],
         kind="requirement.changes_requested",
         title=f"{req.key}: changes requested by {actor.display_name}",
+        body=comment or None,
         link=f"/requirements/{req.id}?tab=generate",
         project_id=req.project_id,
         entity_type="requirement",
@@ -591,6 +612,7 @@ def _close_round(
         [req.owner_id],
         kind=f"requirement.{decision}",
         title=f"{req.key}: {decision.replace('_', ' ')} by {actor.display_name}",
+        body=comment or None,
         link=_link(req.id),
         project_id=req.project_id,
         entity_type="requirement",
@@ -651,3 +673,97 @@ def pending_reviews_for_user(session: Session, user_id: UUID) -> list[Review]:
             select(Review).where(Review.reviewer_id == user_id, Review.decision == "pending")
         )
     )
+
+
+# ---------------------------------------------------------------- requested changes
+
+_REVIEWED_STAGES = ("validation", "approval", "handoff")
+_BULLET = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s*")
+
+
+def split_changes(comment: str) -> list[str]:
+    """One checklist item per line of the comment; bullets and numbering are dropped."""
+    lines = [_BULLET.sub("", line).strip() for line in comment.splitlines()]
+    return [line for line in lines if line][:20]
+
+
+def _record_changes(
+    session: Session, actor: Actor, req: RequirementSummary, review: Review, comment: str
+) -> None:
+    session.add_all(
+        ChangeRequest(
+            requirement_id=req.id,
+            project_id=req.project_id,
+            review_id=review.id,
+            version_label=review.version_label,
+            stage=review.kind,
+            text=text,
+            created_by=actor.id,
+            updated_by=actor.id,
+        )
+        for text in split_changes(comment)
+    )
+    session.flush()
+
+
+def change_requests(session: Session, requirement_id: UUID) -> list[ChangeRequest]:
+    return list(
+        session.scalars(
+            select(ChangeRequest)
+            .where(ChangeRequest.requirement_id == requirement_id)
+            .order_by(ChangeRequest.created_at, ChangeRequest.id)
+        )
+    )
+
+
+def open_changes(session: Session, requirement_id: UUID) -> list[ChangeRequest]:
+    return [c for c in change_requests(session, requirement_id) if c.status == "open"]
+
+
+def resolve_change(
+    session: Session,
+    actor: Actor,
+    requirement_id: UUID,
+    change_id: UUID,
+    *,
+    done: bool,
+    resolution: str | None,
+) -> ChangeRequest:
+    """Tick a requested change off (with what was changed) or open it again."""
+    req = requirements.get_requirement(session, actor, requirement_id)
+    identity.require(session, actor, Permission.REQUIREMENT_EDIT, req.project_id)
+    requirements.ensure_editable(session, req.id)
+    if req.stage in _REVIEWED_STAGES:
+        # Once sent back for review the checklist is the record reviewers checked: frozen.
+        raise BusinessRuleError(
+            "Requested changes can only be ticked off while the requirement is being reworked"
+        )
+    change = session.get(ChangeRequest, change_id)
+    if change is None or change.requirement_id != req.id:
+        raise NotFoundError("Requested change not found")
+    note = (resolution or "").strip()
+    if done and len(note) < 3:
+        raise ValidationFailedError("Say what you changed to address it")
+    if done:
+        change.status, change.resolution = "done", note
+        change.resolved_by, change.resolved_at = actor.id, datetime.now(UTC)
+    else:
+        change.status, change.resolution, change.resolved_by, change.resolved_at = (
+            "open",
+            None,
+            None,
+            None,
+        )
+    change.updated_by = actor.id
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="change_request.done" if done else "change_request.reopened",
+        entity_type="change_request",
+        entity_id=change.id,
+        project_id=req.project_id,
+        summary=f"{req.key}: requested change {'addressed' if done else 'reopened'}",
+        metadata={"text": change.text, "resolution": change.resolution},
+    )
+    return change

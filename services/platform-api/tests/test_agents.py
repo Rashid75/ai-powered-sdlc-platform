@@ -82,6 +82,19 @@ def test_analyst_stores_findings_and_draft_questions(
     assert all(q["status"] == "draft" and q["origin"] == "ai" for q in questions)
 
 
+def test_rerunning_the_analyst_adds_nothing_twice(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}"
+    assert _run(db_client, req, "requirement_analyst").status_code == 202
+    findings = db_client.get(f"{base}/findings", headers=BA).json()
+    questions = db_client.get(f"{base}/questions", headers=BA).json()
+    assert _run(db_client, req, "requirement_analyst").status_code == 202
+    assert _latest(db_client, req)["status"] == "succeeded"
+    assert len(db_client.get(f"{base}/findings", headers=BA).json()) == len(findings)
+    assert len(db_client.get(f"{base}/questions", headers=BA).json()) == len(questions)
+
+
 def test_engineer_output_is_unconfirmed_suggestions(
     db_client: TestClient, team: Any, req: Any
 ) -> None:
@@ -317,7 +330,7 @@ def test_analysis_view_and_ask_stakeholder(db_client: TestClient, team: Any, req
     # The workflow moved the requirement from intake to AI analysis (and only that far).
     moved = db_client.get(base, headers=BA).json()
     assert (moved["stage"], moved["status"]) == ("ai_analysis", req["status"])
-    assert view["run"]["prompt_version"] == "analyst-v2"
+    assert view["run"]["prompt_version"] == "analyst-v3"
     assert view["run"]["sources"] == 1  # the submission; no documents uploaded
     assert "does not yet define" in view["run"]["summary"]
     assert view["profile"]["type"] == "Payment / payroll workflow"
@@ -361,3 +374,55 @@ def test_analysis_view_and_ask_stakeholder(db_client: TestClient, team: Any, req
         f["id"] for f in db_client.get(f"{base}/analysis", headers=BA).json()["findings"]
     }
     assert db_client.post(f"{base}/findings/{other['id']}/ask", headers=BA).status_code == 409
+
+
+def test_detail_items_with_other_field_names_are_kept() -> None:
+    from app.modules.agents.runner import _as_detail
+
+    assert _as_detail("business_rule", {"statement": "Max 3 years per download."}) == {
+        "detail": "Max 3 years per download."
+    }
+    assert _as_detail("assumption", {"rule": "A", "note": "B"}) == {"detail": "A B"}
+    # Structured types are never guessed: they must match their own fields.
+    assert _as_detail("user_story", {"statement": "x"}) is None
+    assert _as_detail("business_rule", {"count": 3}) is None
+    assert _as_detail("constraint", {"detail": "No MT940 in release 1."}) == {
+        "category": "business",
+        "detail": "No MT940 in release 1.",
+    }
+
+
+def test_traceability_counts_sources_and_parent_stories_not_jira_links() -> None:
+    from app.modules.agents import heuristics
+
+    def item(key: str, kind: str, sources: int, parent: str | None = None) -> dict[str, Any]:
+        return {
+            "key": key,
+            "type": kind,
+            "title": key,
+            "body": {},
+            "section": None,
+            "state": "stakeholder_confirmed",
+            "id": key,
+            "parent_id": parent,
+            "parent_key": parent,
+            "source_count": sources,
+        }
+
+    out = heuristics.quality(
+        {
+            "read_template": {"mandatory_sections": [], "min_quality_score": 80},
+            "read_items": [
+                item("US-001", "user_story", 2),
+                item("AC-001", "acceptance_criterion", 1, "US-001"),
+                item("AC-002", "acceptance_criterion", 1),  # no parent story
+                item("BR-01", "business_rule", 0),  # cites nothing
+            ],
+            "read_trace_links": [],  # no Jira links yet: not held against the spec
+        }
+    )
+    trace = next(d for d in out["dimensions"] if d["name"] == "traceability")
+    assert trace["score"] == 50
+    assert trace["comment"] == "2/4 items cite their source"
+    flagged = {i["item_key"] for i in out["issues"] if i["text"] == "Cites no source or story"}
+    assert flagged == {"AC-002", "BR-01"}

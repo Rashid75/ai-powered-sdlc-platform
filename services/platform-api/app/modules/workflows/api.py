@@ -10,8 +10,10 @@ from app.modules.policies import contracts as policies
 from app.modules.requirements import contracts as requirements
 from app.modules.requirements.contracts import RequirementSummary
 from app.modules.workflows import service
-from app.modules.workflows.models import Handoff, Review, Transition
+from app.modules.workflows.models import ChangeRequest, Handoff, Review, Transition
 from app.modules.workflows.schemas import (
+    ChangeRequestOut,
+    ChangeResolveIn,
     CheckOut,
     DecisionIn,
     GateOut,
@@ -152,3 +154,39 @@ def handoffs(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> l
     requirements.get_requirement(session, actor, requirement_id)
     rows = session.scalars(select(Handoff).where(Handoff.requirement_id == requirement_id))
     return [HandoffOut.model_validate(h) for h in rows]
+
+
+def _changes_out(session: Session, rows: list[ChangeRequest]) -> list[ChangeRequestOut]:
+    names = identity.get_users(
+        session, [r.created_by for r in rows] + [r.resolved_by for r in rows if r.resolved_by]
+    )
+    out = []
+    for r in rows:
+        o = ChangeRequestOut.model_validate(r)
+        o.requested_by_name = names[r.created_by].display_name if r.created_by in names else None
+        if r.resolved_by and r.resolved_by in names:
+            o.resolved_by_name = names[r.resolved_by].display_name
+        out.append(o)
+    return out
+
+
+@router.get("/change-requests")
+def change_requests(
+    requirement_id: UUID, actor: CurrentActor, session: DbSession
+) -> list[ChangeRequestOut]:
+    requirements.get_requirement(session, actor, requirement_id)
+    return _changes_out(session, service.change_requests(session, requirement_id))
+
+
+@router.post("/change-requests/{change_id}")
+def resolve_change(
+    requirement_id: UUID,
+    change_id: UUID,
+    data: ChangeResolveIn,
+    actor: CurrentActor,
+    session: DbSession,
+) -> ChangeRequestOut:
+    change = service.resolve_change(
+        session, actor, requirement_id, change_id, done=data.done, resolution=data.resolution
+    )
+    return _changes_out(session, [change])[0]
