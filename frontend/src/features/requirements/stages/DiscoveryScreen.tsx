@@ -19,12 +19,14 @@ import { ActionError, Empty, Loadable } from '../../../shared/ui/common';
 import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
 import { advanceTo, unconfirmedCount, type TabProps } from '../shared';
+import { AddQuestion } from './AddQuestion';
 import { ComingLater, StageFooter } from './parts';
 import { QuestionPage } from './QuestionPage';
+import { ReviewDrafts } from './ReviewDrafts';
 
 const COLUMNS: [string, string, (q: Question) => boolean][] = [
   ['open', 'Open', (q) => q.status === 'open'],
-  ['answered', 'Answered · needs BA check', (q) => q.status === 'answered'],
+  ['answered', 'In review · owner confirms', (q) => q.status === 'answered'],
   ['confirmed', 'Confirmed', (q) => q.status === 'confirmed' || q.status === 'closed'],
 ];
 
@@ -56,6 +58,7 @@ function Board({ questions, refresh, ...props }: { questions: Question[]; refres
   const navigate = useNavigate();
   const action = useAction();
   const [notice, setNotice] = useState<string>();
+  const [reviewing, setReviewing] = useState(false);
   const sent = questions.filter((q) => q.status !== 'draft');
   const answered = sent.filter((q) => ['answered', 'confirmed', 'closed'].includes(q.status)).length;
   const mandatoryOpen = sent.filter((q) => q.is_mandatory && ['open', 'answered'].includes(q.status)).length;
@@ -64,6 +67,16 @@ function Board({ questions, refresh, ...props }: { questions: Question[]; refres
   const manage = can('stakeholder.manage') && !req.is_locked;
   const drafts = questions.length - sent.length;
   const unconfirmed = unconfirmedCount(questions);
+  // Send the drafts from here: everyone already on the stakeholder list is kept, and a draft
+  // without a person goes to the stakeholder in its suggested role (else the analyst).
+  const sendDrafts = () =>
+    void action.run(async () => {
+      const view = await endpoints.stakeholders(req.id);
+      const kept = view.assignments.filter((a) => a.status !== 'removed').map((a) => a.id);
+      const r = await endpoints.sendPlan(req.id, kept);
+      setNotice(`Sent ${r.sent} question${r.sent === 1 ? '' : 's'} to ${r.recipients} ${r.recipients === 1 ? 'person' : 'people'}.`
+        + (r.unassigned.length ? ` Not sent (no one to ask): ${r.unassigned.join(', ')}.` : ''));
+    }, refresh);
   return (
     <Stack spacing={2}>
       <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 1, alignItems: { md: 'center' } }}>
@@ -79,13 +92,24 @@ function Board({ questions, refresh, ...props }: { questions: Question[]; refres
             Send reminders
           </Button>
         )}
+        {manage && <AddQuestion req={req} live onAdded={(n) => { if (n) setNotice(n); refresh(); }} />}
         <ComingLater label="Schedule workshop" variant="outlined" />
       </Stack>
       {notice && <Alert severity="success" onClose={() => setNotice(undefined)}>{notice}</Alert>}
       {drafts > 0 && (
-        <Alert severity="info" action={<Button onClick={() => setParams({ tab: 'stakeholders' })}>Assign &amp; send</Button>}>
+        <Alert severity="info" action={manage && (
+          <Stack direction="row" spacing={1}>
+            <Button color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }} onClick={() => setReviewing(true)}>Review first</Button>
+            <Button variant="contained" size="small" sx={{ whiteSpace: 'nowrap' }} disabled={action.busy} onClick={sendDrafts}>Send now</Button>
+          </Stack>
+        )}>
           {drafts} draft question{drafts === 1 ? ' has' : 's have'} not been sent yet.
+          {' '}Send now gives each one to the person picked for it, or to the stakeholder in its role.
         </Alert>
+      )}
+      {reviewing && (
+        <ReviewDrafts req={req} drafts={questions.filter((q) => q.status === 'draft')}
+          onClose={() => setReviewing(false)} onSent={(n) => { setNotice(n); refresh(); }} />
       )}
       <ActionError error={action.error} />
       <Grid container spacing={2}>

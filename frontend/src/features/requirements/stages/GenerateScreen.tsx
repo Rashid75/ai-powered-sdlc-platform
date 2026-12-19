@@ -24,7 +24,7 @@ import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { endpoints } from '../../../shared/api/endpoints';
@@ -35,7 +35,9 @@ import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
 import { useSession } from '../../session/useSession';
 import type { TabProps } from '../shared';
+import { EditItem } from './EditItem';
 import { StageFooter } from './parts';
+import { RequestedChanges } from './RequestedChanges';
 
 const NFR_CATEGORIES = ['security', 'performance', 'availability', 'usability', 'compliance', 'audit', 'scalability', 'maintainability', 'data'];
 const UNCONFIRMED = ['draft', 'ai_suggestion'];
@@ -144,7 +146,10 @@ function Stories({ ctx }: { ctx: Ctx }) {
                   <TableCell>{str(c.body.when)}</TableCell>
                   <TableCell>{str(c.body.then)}</TableCell>
                   <TableCell><StatusChip value={c.confirmation_state} /></TableCell>
-                  <TableCell><ConfirmButton item={c} ctx={ctx} label="Confirm" /></TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {ctx.editable && <EditItem item={c} reqId={ctx.req.id} onDone={ctx.refresh} />}
+                    <ConfirmButton item={c} ctx={ctx} label="Confirm" />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -155,6 +160,7 @@ function Stories({ ctx }: { ctx: Ctx }) {
             </Typography>
           )}
           <Stack direction="row" spacing={1}>
+            {ctx.editable && <EditItem item={story} reqId={ctx.req.id} onDone={ctx.refresh} label={`Edit ${story.key}`} variant="outlined" />}
             {ctx.editable && <AddCriterion story={story} ctx={ctx} />}
             <ConfirmButton item={story} ctx={ctx} />
           </Stack>
@@ -275,25 +281,40 @@ function EdgeCase({ item, ctx }: { item: Item; ctx: Ctx }) {
   );
 }
 
-/** Mock 16: business rules, and AI edge cases a person marks as applying or not needed. */
+/** Items whose body is a single {detail}: each with its text, status and Confirm. */
+function DetailList({ title, type, empty, ctx }: { title: string; type: string; empty: string; ctx: Ctx }) {
+  const list = ctx.items.filter((i) => i.item_type === type);
+  return (
+    <Box>
+      <Typography variant="h3" component="h3" gutterBottom>{title} · {list.length}</Typography>
+      {list.length === 0 ? <Empty>{empty}</Empty> : (
+        <List dense disablePadding aria-label={title}>
+          {list.map((r) => (
+            <ListItemButton key={r.id} disableRipple sx={{ cursor: 'default', gap: 1, alignItems: 'flex-start' }}>
+              <ListItemText primary={`${r.key} · ${r.title}`}
+                secondary={String(r.body.detail ?? '') || (r.section ? humanize(r.section) : undefined)} />
+              <StatusChip value={r.confirmation_state} />
+              <ConfirmButton item={r} ctx={ctx} label="Confirm" />
+            </ListItemButton>
+          ))}
+        </List>
+      )}
+    </Box>
+  );
+}
+
+/** Mock 16: functional requirements, business rules, assumptions, and AI edge cases a person
+ * marks as applying or not needed. */
 function Rules({ ctx }: { ctx: Ctx }) {
-  const rules = ctx.items.filter((i) => ['business_rule', 'functional_requirement'].includes(i.item_type));
   const edges = ctx.items.filter((i) => i.item_type === 'edge_case' && i.confirmation_state !== 'rejected');
   return (
     <Grid container spacing={2}>
       <Grid size={{ xs: 12, md: 6 }}>
-        <Typography variant="h3" component="h3" gutterBottom>Business rules · {rules.length}</Typography>
-        {rules.length === 0 ? <Empty>No rules yet.</Empty> : (
-          <List dense disablePadding>
-            {rules.map((r) => (
-              <ListItemButton key={r.id} disableRipple sx={{ cursor: 'default', gap: 1 }}>
-                <ListItemText primary={`${r.key} · ${r.title}`} secondary={r.section ? humanize(r.section) : undefined} />
-                <StatusChip value={r.confirmation_state} />
-                <ConfirmButton item={r} ctx={ctx} label="Confirm" />
-              </ListItemButton>
-            ))}
-          </List>
-        )}
+        <Stack spacing={2}>
+          <DetailList title="Functional requirements" type="functional_requirement" empty="No functional requirements yet." ctx={ctx} />
+          <DetailList title="Business rules" type="business_rule" empty="No rules yet." ctx={ctx} />
+          <DetailList title="Assumptions" type="assumption" empty="No assumptions." ctx={ctx} />
+        </Stack>
       </Grid>
       <Grid size={{ xs: 12, md: 6 }}>
         <Typography variant="h3" component="h3" gutterBottom>Edge cases · {edges.length}</Typography>
@@ -306,9 +327,19 @@ function Rules({ ctx }: { ctx: Ctx }) {
 }
 
 /** Mock 17: latest score, change from the previous check, dimensions and issues to fix. */
-function Quality({ reports }: { reports: QualityReport[] }) {
+function Quality({ reports, onRun }: { reports: QualityReport[]; onRun?: () => void }) {
   const [latest, previous] = reports;
-  if (!latest) return <Empty>No quality check yet. Use Re-run check.</Empty>;
+  if (!latest) {
+    return (
+      <Stack spacing={1.5} sx={{ alignItems: 'flex-start' }}>
+        <Typography color="text.secondary">
+          No quality check yet. The Quality Checker scores completeness, clarity, testability, consistency, traceability
+          and confirmation, and lists what to fix.
+        </Typography>
+        {onRun && <Button variant="contained" onClick={onRun}>Run quality check</Button>}
+      </Stack>
+    );
+  }
   return (
     <Grid container spacing={2}>
       <Grid size={{ xs: 12, md: 4 }}>
@@ -369,13 +400,15 @@ function Screen({ items, reports, refresh, ...props }: { items: Item[]; reports:
         <Tabs value={tab} onChange={(_, v: string) => setTab(v)} aria-label="Specification parts" variant="scrollable" sx={{ mb: 2 }}>
           <Tab value="stories" label={`User stories · ${count(['user_story'])}`} />
           <Tab value="nfr" label={`NFRs & constraints · ${count(['nfr', 'constraint'])}`} />
-          <Tab value="rules" label={`Rules & edge cases · ${count(['business_rule', 'functional_requirement', 'edge_case'])}`} />
+          <Tab value="rules" label={`Requirements, rules & edge cases · ${count(['business_rule', 'functional_requirement', 'assumption', 'edge_case'])}`} />
           <Tab value="quality" label={`Quality · ${latest ? latest.overall_score : '—'}`} />
         </Tabs>
         {tab === 'stories' && <Stories ctx={ctx} />}
         {tab === 'nfr' && <Nfrs ctx={ctx} />}
         {tab === 'rules' && <Rules ctx={ctx} />}
-        {tab === 'quality' && <Quality reports={reports} />}
+        {tab === 'quality' && (
+          <Quality reports={reports} onRun={editable && can('requirement.analyze') && !action.busy ? () => run('quality_checker') : undefined} />
+        )}
       </Section>
       <ActionError error={action.error} />
       <StageFooter summary={unconfirmed > 0
@@ -398,12 +431,46 @@ export function GenerateScreen(props: TabProps) {
   const [tick, setTick] = useState(0);
   const id = props.req.id;
   const state = useApi(async () => {
-    const [items, reports] = await Promise.all([endpoints.items(id), endpoints.quality(id)]);
-    return { items, reports };
+    const [items, reports, runs] = await Promise.all([endpoints.items(id), endpoints.quality(id), endpoints.agentRuns(id)]);
+    return { items, reports, runs };
   }, `${id}|${tick}`);
+  // While the AI is drafting (or checking), poll so the items appear when it finishes.
+  const busy = (state.data?.runs ?? []).filter((r) => ['queued', 'running'].includes(r.status));
+  const running = busy.length > 0;
+  useEffect(() => {
+    if (!running) return;
+    const t = window.setTimeout(() => setTick((n) => n + 1), 1500);
+    return () => window.clearTimeout(t);
+  }, [running, tick]);
+  const engineer = (state.data?.runs ?? []).find((r) => r.agent_key === 'requirement_engineer');
   return (
     <Loadable state={state}>
-      {({ items, reports }) => <Screen items={items} reports={reports} refresh={() => setTick((t) => t + 1)} {...props} />}
+      {({ items, reports }) => (
+        <Stack spacing={2}>
+          {busy.some((r) => r.agent_key === 'requirement_engineer') && (
+            <Alert severity="info" icon={false} role="status">
+              <Typography variant="body2" sx={{ mb: 1 }}>
+                The Requirement Engineer is drafting the specification from the confirmed answers. This usually takes 10 to 30 seconds; items appear here when it finishes.
+              </Typography>
+              <LinearProgress aria-label="AI is drafting the specification" />
+            </Alert>
+          )}
+          {busy.some((r) => r.agent_key === 'quality_checker') && (
+            <Alert severity="info" icon={false} role="status">
+              <Typography variant="body2" sx={{ mb: 1 }}>The Quality Checker is scoring the specification.</Typography>
+              <LinearProgress aria-label="AI is checking quality" />
+            </Alert>
+          )}
+          {!running && engineer?.status === 'failed' && (
+            <Alert severity="error">Generating the specification failed: {engineer.error}. Use Regenerate to try again.</Alert>
+          )}
+          {!running && engineer?.status === 'succeeded' && engineer.summary && (
+            <Alert severity="success" icon={false}>{engineer.summary}{engineer.model_id ? ` · Model ${engineer.model_id}` : ''}</Alert>
+          )}
+          <RequestedChanges req={props.req} can={props.can} />
+          <Screen items={items} reports={reports} refresh={() => setTick((t) => t + 1)} {...props} />
+        </Stack>
+      )}
     </Loadable>
   );
 }

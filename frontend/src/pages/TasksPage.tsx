@@ -1,3 +1,4 @@
+import Box from '@mui/material/Box';
 import List from '@mui/material/List';
 import ListItemButton from '@mui/material/ListItemButton';
 import ListItemText from '@mui/material/ListItemText';
@@ -38,7 +39,8 @@ function TaskList() {
               {n.items.map((note) => (
                 <ListItemButton key={note.id} component={RouterLink} to={note.link ?? '/'}
                   onClick={() => void endpoints.readNotification(note.id)}>
-                  <ListItemText primary={note.title} secondary={new Date(note.created_at).toLocaleString()}
+                  <ListItemText primary={note.title}
+                    secondary={<>{note.body && <Box component="span" sx={{ display: 'block', whiteSpace: 'pre-wrap', color: 'text.primary' }}>{note.body}</Box>}{new Date(note.created_at).toLocaleString()}</>}
                     slotProps={{ primary: { sx: { fontWeight: note.read_at ? 400 : 600 } } }} />
                 </ListItemButton>
               ))}

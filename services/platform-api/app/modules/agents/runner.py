@@ -219,14 +219,31 @@ def execute_in_background(
 
 
 def _apply_analysis(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
+    # A re-run must not repeat what an earlier run (or a person) already found.
+    def same(kind: str, title: str | None, text: str) -> tuple[str, str]:
+        return kind, (title or text).strip().lower()
+
+    seen = {
+        same(f.kind, f.title, f.text)
+        for f in requirements.list_findings(session, run.requirement_id)
+    }
+    new: list[dict[str, Any]] = []
+    position: dict[int, int] = {}
+    for i, f in enumerate(out["findings"]):
+        key = same(f["kind"], f.get("title"), f["text"])
+        if key in seen:
+            continue
+        seen.add(key)
+        position[i] = len(new)
+        new.append(f)
     findings = requirements.add_findings(
-        session, actor, run.requirement_id, out["findings"], origin="ai", agent_run_id=run.id
+        session, actor, run.requirement_id, new, origin="ai", agent_run_id=run.id
     )
     questions = []
     for q in out["questions"]:
         idx = q.get("finding_index")
-        finding_id = findings[idx].id if isinstance(idx, int) and 0 <= idx < len(findings) else None
-        questions.append({**q, "finding_id": finding_id})
+        at = position.get(idx) if isinstance(idx, int) else None
+        questions.append({**q, "finding_id": findings[at].id if at is not None else None})
     created = stakeholders.add_ai_questions(
         session, actor, run.requirement_id, questions, agent_run_id=run.id
     )
@@ -255,6 +272,22 @@ def _apply_stakeholders(session: Session, actor: Actor, run: AgentRun, out: dict
     return f"Stored {n} stakeholder suggestions and {m} possible conflicts."
 
 
+_DETAIL_TYPES = ("business_rule", "functional_requirement", "assumption")
+
+
+def _as_detail(item_type: str, body: Any) -> dict[str, str] | None:
+    """A {detail} body from a body whose fields are named otherwise, for detail-only types; a
+    constraint that only lacks its category is kept as a business constraint."""
+    if not isinstance(body, dict):
+        return None
+    if item_type == "constraint" and "category" not in body and isinstance(body.get("detail"), str):
+        return {"category": "business", "detail": body["detail"]}
+    if item_type not in _DETAIL_TYPES:
+        return None
+    text = " ".join(str(v).strip() for v in body.values() if isinstance(v, str) and v.strip())
+    return {"detail": text} if text else None
+
+
 def _apply_generation(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
     items: list[dict[str, Any]] = []
     index: dict[str, int] = {}
@@ -267,8 +300,15 @@ def _apply_generation(session: Session, actor: Actor, run: AgentRun, out: dict[s
         try:
             body = requirements.validate_item_body(raw["item_type"], raw["body"])
         except ValidationError:
-            skipped += 1
-            continue
+            # Models sometimes name the text field differently ("statement", "rule",
+            # "description"). For types whose body is just {detail}, keep the text rather than
+            # lose the item; anything else still fails validation and is skipped.
+            repaired = _as_detail(raw["item_type"], raw["body"])
+            try:
+                body = requirements.validate_item_body(raw["item_type"], repaired or {})
+            except ValidationError:
+                skipped += 1
+                continue
         index[raw["ref"]] = len(items)
         items.append(
             {

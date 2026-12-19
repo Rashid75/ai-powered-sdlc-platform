@@ -27,6 +27,7 @@ import { useAction } from '../../../shared/ui/useAction';
 import { useSession } from '../../session/useSession';
 import { checklistFor, type TabProps } from '../shared';
 import { StageFooter } from './parts';
+import { RequestedChanges } from './RequestedChanges';
 
 const ISSUE_TYPES: [string, string][] = [
   ['missing_requirement', 'Missing requirement'],
@@ -106,7 +107,8 @@ function MyReview({ mine, req, members, onDone }: { mine: [Review, ...Review[]];
           } />
         ))}
       </Stack>
-      <TextField fullWidth size="small" multiline minRows={2} label="Comment (required to request changes)" value={comment}
+      <TextField fullWidth size="small" multiline minRows={4} maxRows={12} label="Comment (required to request changes)" value={comment}
+        helperText="Put each change on its own line: each becomes a checklist item for the editor."
         onChange={(e) => setComment(e.target.value)} sx={{ my: 1 }} />
       <ActionError error={action.error} />
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
@@ -131,7 +133,8 @@ function Screen({ reviews, items, members, refresh, ...props }: {
   const navigate = useNavigate();
   const round = reviews.filter((r) => r.kind === 'review' && r.version_label === req.current_version_label && r.decision !== 'cancelled');
   const latest = new Map<string, Review>();
-  for (const r of round) latest.set(r.reviewer_id, r);
+  // Each reviewer's newest review counts (the API lists newest first; sort so order never matters).
+  for (const r of [...round].sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? ''))) latest.set(r.reviewer_id, r);
   const rows = [...latest.values()];
   const mine = rows.filter((r) => r.reviewer_id === me?.user.id && r.decision === 'pending');
   const approved = rows.filter((r) => r.decision === 'approved').length;
@@ -155,9 +158,10 @@ function Screen({ reviews, items, members, refresh, ...props }: {
           </Stack>
         )}
         {rows.filter((r) => r.comment).map((r) => (
-          <Typography key={r.id} variant="body2" sx={{ mt: 1 }}><strong>{humanize(r.role)}:</strong> {r.comment}</Typography>
+          <Typography key={r.id} variant="body2" sx={{ mt: 1, whiteSpace: 'pre-wrap' }}><strong>{humanize(r.role)}:</strong> {r.comment}</Typography>
         ))}
       </Section>
+      <RequestedChanges req={req} can={props.can} />
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: mine.length ? 7 : 12 }}>
           <Section title={`What is being reviewed · v${req.current_version_label}`}>

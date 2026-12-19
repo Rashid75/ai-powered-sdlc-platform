@@ -7,6 +7,8 @@
 """
 
 import json
+import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -15,6 +17,11 @@ import anthropic
 import httpx2
 
 from app.core.errors import BusinessRuleError
+
+logger = logging.getLogger(__name__)
+
+# Longest provider message passed on to users; longer ones are cut.
+MAX_PROVIDER_DETAIL = 300
 
 
 @dataclass(frozen=True)
@@ -46,6 +53,89 @@ def target_url(kind: str, base_url: str | None) -> str | None:
     if kind == "openai_compatible":
         return base_url
     return None
+
+
+def provider_detail(body: Any, api_key: str | None) -> str | None:
+    """The human-readable message from a provider's error body, safe to show users.
+
+    Accepts the usual shapes: ``{"error": {"message": ...}}`` (OpenAI, Anthropic), a list of
+    those (Gemini's OpenAI-compatible endpoint) and ``{"message": ...}``. Anything else (HTML
+    pages, raw text) yields ``None`` rather than being echoed. The key is redacted should a
+    provider ever echo it, whitespace and control characters are collapsed, and the result is
+    cut to ``MAX_PROVIDER_DETAIL`` characters.
+    """
+    if isinstance(body, list) and body:
+        body = body[0]
+    if not isinstance(body, dict):
+        return None
+    error = body.get("error")
+    message = error.get("message") if isinstance(error, dict) else body.get("message")
+    if not isinstance(message, str):
+        return None
+    if api_key:
+        message = message.replace(api_key, "[redacted]")
+    message = re.sub(r"[\s\x00-\x1f\x7f]+", " ", message).strip()
+    if not message:
+        return None
+    if len(message) > MAX_PROVIDER_DETAIL:
+        message = message[: MAX_PROVIDER_DETAIL - 1].rstrip() + "…"
+    return message
+
+
+# Schema keywords left out of the response format sent to OpenAI-compatible gateways. Some
+# (e.g. Gemini) refuse schemas whose length / count / range limits make constrained decoding
+# too large ("too many states for serving"). Callers validate every output against the full
+# model afterwards (agents.runner, documents.service), so the limits are still enforced.
+_GATEWAY_DROPPED_KEYWORDS = frozenset(
+    {
+        "minLength",
+        "maxLength",
+        "minItems",
+        "maxItems",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "pattern",
+        "format",
+        "title",
+        "default",
+    }
+)
+
+
+def gateway_schema(schema: Any) -> Any:
+    """``schema`` without the keywords in ``_GATEWAY_DROPPED_KEYWORDS``.
+
+    A keyword whose value is an object is kept: that is a property *named* like a keyword
+    (e.g. a field called ``title``), not the keyword itself.
+    """
+    if isinstance(schema, dict):
+        return {
+            key: gateway_schema(value)
+            for key, value in schema.items()
+            if not (key in _GATEWAY_DROPPED_KEYWORDS and not isinstance(value, dict))
+        }
+    if isinstance(schema, list):
+        return [gateway_schema(value) for value in schema]
+    return schema
+
+
+def _status_error(status: int, body: Any, api_key: str | None, model_id: str) -> BusinessRuleError:
+    detail = provider_detail(body, api_key)
+    logger.warning(
+        "AI provider call failed",
+        extra={"status": status, "model_id": model_id, "provider_message": detail},
+    )
+    text = f"The AI provider returned an error ({status})"
+    return BusinessRuleError(f"{text}: {detail}" if detail else text)
+
+
+def _json_or_none(response: Any) -> Any:
+    try:
+        return response.json()
+    except ValueError:
+        return None
 
 
 def call_model(
@@ -96,7 +186,7 @@ def _anthropic(
             "The AI provider is rate limiting requests; try again later"
         ) from exc
     except anthropic.APIStatusError as exc:
-        raise BusinessRuleError(f"The AI provider returned an error ({exc.status_code})") from exc
+        raise _status_error(exc.status_code, exc.body, spec.api_key, spec.model_id) from exc
     except anthropic.APIConnectionError as exc:
         raise BusinessRuleError("The AI provider could not be reached") from exc
     usage = response.usage
@@ -119,7 +209,7 @@ def _openai_compatible(
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "output", "schema": schema, "strict": True},
+            "json_schema": {"name": "output", "schema": gateway_schema(schema), "strict": True},
         },
     }
     try:
@@ -133,8 +223,8 @@ def _openai_compatible(
         )
         r.raise_for_status()
     except httpx2.HTTPStatusError as exc:
-        raise BusinessRuleError(
-            f"The AI provider returned an error ({exc.response.status_code})"
+        raise _status_error(
+            exc.response.status_code, _json_or_none(exc.response), spec.api_key, spec.model_id
         ) from exc
     except httpx2.HTTPError as exc:
         raise BusinessRuleError("The AI provider could not be reached") from exc

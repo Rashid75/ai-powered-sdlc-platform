@@ -105,7 +105,9 @@ def questions_with_answers(session: Session, requirement_id: UUID) -> list[Quest
         out.append(
             QuestionSummary.model_validate(q, from_attributes=True).model_copy(
                 update={
-                    "accepted_answer": accepted or (latest[-1].body if latest else None),
+                    "accepted_answer": q.final_answer
+                    or accepted
+                    or (latest[-1].body if latest else None),
                     "answers": [a.body for a in latest],
                 }
             )
@@ -333,6 +335,8 @@ def add_reviewer_question(
         due=due,
         mandatory=True,
     )
+    # The reviewer who raised it judges whether the answer closes the gap.
+    q.confirmer_id = actor.id
     service._send(session, actor, req, q)
     service._audit(
         session,

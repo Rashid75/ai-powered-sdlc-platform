@@ -20,6 +20,7 @@ import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
 import { useSession } from '../../session/useSession';
 import type { TabProps } from '../shared';
+import { EditItem } from '../stages/EditItem';
 
 function describe(item: Item): string {
   const b = item.body as Record<string, string | undefined>;
@@ -142,7 +143,7 @@ export function ItemsTab({ req, onChanged, can }: TabProps) {
           <>
             {list.length === 0 ? <Empty>No items yet. Run the Requirement Engineer or add items.</Empty> : (
               <Table size="small">
-                <TableHead><TableRow><TableCell padding="checkbox" /><TableCell>Key</TableCell><TableCell>Item</TableCell><TableCell>Origin</TableCell><TableCell>State</TableCell></TableRow></TableHead>
+                <TableHead><TableRow><TableCell padding="checkbox" /><TableCell>Key</TableCell><TableCell>Item</TableCell><TableCell>Origin</TableCell><TableCell>State</TableCell>{canEdit && <TableCell />}</TableRow></TableHead>
                 <TableBody>
                   {list.map((i) => (
                     <TableRow key={i.id}>
@@ -167,6 +168,9 @@ export function ItemsTab({ req, onChanged, can }: TabProps) {
                           <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>From your run: needs someone else</Typography>
                         )}
                       </TableCell>
+                      {canEdit && (
+                        <TableCell>{i.confirmation_state !== 'rejected' && <EditItem item={i} reqId={req.id} onDone={refresh} />}</TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </TableBody>

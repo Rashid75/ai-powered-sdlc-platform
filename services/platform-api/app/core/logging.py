@@ -12,7 +12,15 @@ from datetime import UTC, datetime
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 # Extra fields that may be passed via ``logger.info(..., extra={...})``.
-_ALLOWED_EXTRA = ("method", "path", "status", "duration_ms", "error_code")
+_ALLOWED_EXTRA = (
+    "method",
+    "path",
+    "status",
+    "duration_ms",
+    "error_code",
+    "model_id",
+    "provider_message",
+)
 
 
 class JsonFormatter(logging.Formatter):

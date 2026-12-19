@@ -8,6 +8,7 @@ import type {
   AIUsage,
   AgentRun,
   AnalysisView,
+  AnswerAssist,
   Assignment,
   Comment,
   Conflict,
@@ -18,6 +19,7 @@ import type {
   DirectoryUser,
   DocumentInfo,
   Finding,
+  ChangeRequest,
   Gate,
   Item,
   Me,
@@ -104,6 +106,7 @@ export const endpoints = {
   updateRequirement: (id: string, body: Record<string, unknown>) => patch<Requirement>(r(id), body),
   items: (id: string) => get<Item[]>(`${r(id)}/items`),
   createItem: (id: string, body: Record<string, unknown>) => post<Item>(`${r(id)}/items`, body),
+  updateItem: (id: string, itemId: string, body: Record<string, unknown>) => patch<Item>(`${r(id)}/items/${itemId}`, body),
   confirmItems: (id: string, itemIds: string[], note?: string) =>
     post(`${r(id)}/items/confirm`, { item_ids: itemIds, note }),
   rejectItems: (id: string, itemIds: string[], reason: string) =>
@@ -132,9 +135,14 @@ export const endpoints = {
   updateQuestion: (id: string, qid: string, body: Record<string, unknown>) =>
     patch<Question>(`${r(id)}/questions/${qid}`, body),
   sendQuestions: (id: string, ids: string[]) => post(`${r(id)}/questions/send`, { question_ids: ids }),
-  answer: (id: string, qid: string, body: string, selectedOption?: string) =>
-    post(`${r(id)}/questions/${qid}/answers`, { body, selected_option: selectedOption || undefined }),
-  reopenQuestion: (id: string, qid: string) => post(`${r(id)}/questions/${qid}/reopen`),
+  answer: (id: string, qid: string, body: string, selectedOption?: string, aiAssisted = false) =>
+    post(`${r(id)}/questions/${qid}/answers`, { body, selected_option: selectedOption || undefined, ai_assisted: aiAssisted }),
+  /** Assignee: an AI draft of their answer from their notes and the requirement (not saved). */
+  assistAnswer: (id: string, qid: string, notes: string) =>
+    post<AnswerAssist>(`${r(id)}/questions/${qid}/answers/assist`, { notes }),
+  /** Requirement owner: send a question back to its assignee, saying why. */
+  reopenQuestion: (id: string, qid: string, reason: string) =>
+    post<Question>(`${r(id)}/questions/${qid}/reopen`, { reason }),
   conflicts: (id: string) => get<Conflict[]>(`${r(id)}/conflicts`),
   createConflict: (id: string, body: Record<string, unknown>) => post<Conflict>(`${r(id)}/conflicts`, body),
   decisions: (id: string) => get<Decision[]>(`${r(id)}/decisions`),
@@ -142,8 +150,17 @@ export const endpoints = {
   comments: (id: string, entityType: string, entityId: string) =>
     get<Comment[]>(`${r(id)}/comments`, { entity_type: entityType, entity_id: entityId }),
   addComment: (id: string, body: Record<string, unknown>) => post<Comment>(`${r(id)}/comments`, body),
-  confirmAnswer: (id: string, qid: string, answerId: string) =>
-    post(`${r(id)}/questions/${qid}/confirm`, { answer_id: answerId }),
+  /** The assignee is done answering: the question goes to the requirement owner for review. */
+  sendQuestionForReview: (id: string, qid: string) => post<Question>(`${r(id)}/questions/${qid}/send-for-review`),
+  /** Requirement owner: AI draft of the final answer from the answers, replies and discussion. */
+  draftFinalAnswer: (id: string, qid: string) =>
+    post<Question>(`${r(id)}/questions/${qid}/final-answer/draft`),
+  /** Reviewers add their input to the AI draft. */
+  editFinalDraft: (id: string, qid: string, finalAnswer: string) =>
+    patch<Question>(`${r(id)}/questions/${qid}/final-answer/draft`, { final_answer: finalAnswer }),
+  /** Requirement owner: confirm the whole question with the (edited) AI draft. */
+  confirmQuestion: (id: string, qid: string, finalAnswer: string) =>
+    post<Question>(`${r(id)}/questions/${qid}/confirm-question`, { final_answer: finalAnswer }),
 
   agents: () => get<AgentInfo[]>('/agents'),
   runAgent: (id: string, agentKey: string) => post<AgentRun>(`${r(id)}/agent-runs`, { agent_key: agentKey }),
@@ -184,6 +201,9 @@ export const endpoints = {
     post<Review>(`${r(id)}/reviews/${reviewId}/decision`, { decision, comment, checklist }),
   reportMissing: (id: string, reviewId: string, body: Record<string, unknown>) =>
     post<Review>(`${r(id)}/reviews/${reviewId}/missing`, body),
+  changeRequests: (id: string) => get<ChangeRequest[]>(`${r(id)}/change-requests`),
+  resolveChange: (id: string, changeId: string, done: boolean, resolution?: string) =>
+    post<ChangeRequest>(`${r(id)}/change-requests/${changeId}`, { done, resolution }),
   handoff: (id: string, notes?: string) => post(`${r(id)}/handoff`, { notes }),
   handoffs: (id: string) => get<Handoff[]>(`${r(id)}/handoffs`),
 

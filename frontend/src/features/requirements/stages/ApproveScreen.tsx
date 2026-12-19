@@ -2,6 +2,10 @@ import Cancel from '@mui/icons-material/Cancel';
 import CheckCircle from '@mui/icons-material/CheckCircle';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogTitle from '@mui/material/DialogTitle';
 import Grid from '@mui/material/Grid';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
@@ -37,12 +41,14 @@ const FIX: Record<string, string> = {
   stories: 'generate',
   criteria: 'generate',
   quality: 'generate',
+  changes: 'generate',
   reviews: 'validate',
 };
 
 function SignOff({ review, reqId, onDone }: { review: Review; reqId: string; onDone: () => void }) {
   const { mfa } = useSession();
   const [comment, setComment] = useState('');
+  const [confirmReject, setConfirmReject] = useState(false);
   const action = useAction();
   const decide = (decision: string) =>
     void action.run(() => endpoints.decide(reqId, review.id, decision, comment.trim() || undefined), onDone);
@@ -53,14 +59,34 @@ function SignOff({ review, reqId, onDone }: { review: Review; reqId: string; onD
         MFA status and the content hash of exactly this version.
       </Typography>
       {!mfa && <Alert severity="warning" sx={{ mb: 1 }}>Approval requires multi-factor authentication.</Alert>}
-      <TextField size="small" fullWidth label="Comment (required to request changes or reject)" value={comment}
+      <TextField size="small" fullWidth multiline minRows={4} maxRows={12} label="Comment (required to request changes or reject)" value={comment}
+        helperText="Put each change on its own line: each becomes a checklist item for the editor."
         onChange={(e) => setComment(e.target.value)} sx={{ my: 1 }} />
       <ActionError error={action.error} />
       <Stack direction="row" spacing={1}>
         <Button variant="contained" color="success" disabled={action.busy || !mfa} onClick={() => decide('approved')}>Approve</Button>
         <Button variant="outlined" disabled={action.busy} onClick={() => decide('changes_requested')}>Request changes</Button>
-        <Button color="error" disabled={action.busy} onClick={() => decide('rejected')}>Reject</Button>
+        <Button color="error" disabled={action.busy} onClick={() => setConfirmReject(true)}>Reject</Button>
       </Stack>
+      <Dialog open={confirmReject} onClose={() => setConfirmReject(false)} maxWidth="xs" fullWidth>
+        <DialogTitle>Reject v{review.version_label} permanently?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" gutterBottom>
+            Rejecting closes this requirement for good: nobody can edit it, start a change or sign it off again.
+            If it only needs fixing, use Request changes instead.
+          </Typography>
+          {comment.trim()
+            ? <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mt: 1 }}><strong>Reason:</strong> {comment.trim()}</Typography>
+            : <Alert severity="warning" sx={{ mt: 1 }}>Write the reason in the comment box first; everyone will see it.</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setConfirmReject(false)}>Cancel</Button>
+          <Button color="error" variant="contained" disabled={!comment.trim() || action.busy}
+            onClick={() => { setConfirmReject(false); decide('rejected'); }}>
+            Reject permanently
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Section>
   );
 }
@@ -86,6 +112,11 @@ function Screen({ gate, reviews, refresh, ...props }: { gate: Gate; reviews: Rev
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 7 }}>
           <Section title="Approval gate">
+            {req.status === 'approved' ? (
+              <Typography variant="body2" color="text.secondary">
+                Every check passed when v{req.current_version_label} was signed off. The checks run again on the next version if you start a change.
+              </Typography>
+            ) : (
             <List dense disablePadding aria-label="Gate checks">
               {gate.checks.map((c) => (
                 <ListItem key={c.key} disableGutters secondaryAction={!c.passed && FIX[c.key] && (
@@ -98,6 +129,7 @@ function Screen({ gate, reviews, refresh, ...props }: { gate: Gate; reviews: Rev
                 </ListItem>
               ))}
             </List>
+            )}
           </Section>
         </Grid>
         <Grid size={{ xs: 12, md: 5 }}>
@@ -129,7 +161,7 @@ function Screen({ gate, reviews, refresh, ...props }: { gate: Gate; reviews: Rev
                   <TableCell>{r.reviewer_name}</TableCell>
                   <TableCell><StatusChip value={r.decision} /></TableCell>
                   <TableCell>{r.decided_at ? (r.mfa_verified ? 'Yes' : 'No') : ''}</TableCell>
-                  <TableCell>{r.comment}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'pre-wrap' }}>{r.comment}</TableCell>
                   <TableCell>{r.decided_at ? new Date(r.decided_at).toLocaleString() : ''}</TableCell>
                 </TableRow>
               ))}

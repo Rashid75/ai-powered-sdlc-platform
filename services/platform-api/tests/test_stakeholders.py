@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.modules.policies.contracts import PHASE_ROLES
 from app.modules.policies.models import Template
 from app.modules.stakeholders import contracts as stakeholders
+from app.modules.stakeholders import service as stakeholders_service
 from app.modules.stakeholders.models import Assignment, Question
 from tests.db_support import test_settings as make_settings
 from tests.factories import as_user, make_team
@@ -92,16 +94,24 @@ def test_question_lifecycle(db_client: TestClient, team: Any, req: Any) -> None:
     assert sent.json()[0]["status"] == "open"
     assert any(threshold["key"] in n["title"] for n in _unread(db_client, "po@example.test"))
 
+    # Only the assignee answers: neither an editor nor another member may, they comment instead.
+    for other in (BA, as_user("dev@example.test")):
+        refused = db_client.post(
+            f"{base}/{threshold['id']}/answers", headers=other, json={"body": "Not mine to answer"}
+        )
+        assert refused.status_code == 403, refused.text
+        assert "add a comment instead" in refused.text
     po = as_user("po@example.test")
     ans = db_client.post(
         f"{base}/{threshold['id']}/answers", headers=po, json={"body": "Above SAR 50,000"}
     )
     assert ans.status_code == 201, ans.text
-    ok = db_client.post(
-        f"{base}/{threshold['id']}/confirm", headers=BA, json={"answer_id": ans.json()["id"]}
-    )
+    url = f"{base}/{threshold['id']}"
+    assert db_client.post(f"{url}/send-for-review", headers=po).status_code == 200
+    assert db_client.post(f"{url}/final-answer/draft", headers=BA).status_code == 200
+    ok = db_client.post(f"{base}/{threshold['id']}/confirm-question", headers=BA, json={})
     assert ok.json()["status"] == "confirmed"
-    assert ok.json()["answers"][0]["is_accepted"] is True
+    assert ok.json()["final_answer"] == "Above SAR 50,000"
     gate = db_client.get(f"/api/v1/requirements/{req['id']}", headers=BA).json()
     assert gate["open_questions"] == len(drafted) - 1
 
@@ -159,6 +169,31 @@ def test_comments_with_mentions(db_client: TestClient, team: Any, req: Any) -> N
     )
     assert db_client.delete(f"{base}/{r.json()['id']}", headers=BA).status_code == 204
     assert db_client.get(base, headers=BA).json()[0]["body"] == "[deleted]"
+
+
+def test_only_the_requirement_owner_reassigns_a_sent_question(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    assert req["owner_id"] == str(team["ba"])  # the creator owns the requirement
+    q = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["po"])}
+    ).json()
+    # Drafts are still planned freely by any editor.
+    planned = db_client.patch(
+        f"{base}/{q['id']}", headers=as_user("pm@example.test"), json={"owner_id": str(team["po"])}
+    )
+    assert planned.status_code == 200, planned.text
+    db_client.post(f"{base}/send", headers=BA, json={"question_ids": [q["id"]]})
+    to_security = {"owner_id": str(team["security"])}
+    # Neither the assignee nor another editor can hand a sent question on.
+    for other in ("po@example.test", "pm@example.test"):
+        refused = db_client.patch(f"{base}/{q['id']}", headers=as_user(other), json=to_security)
+        assert refused.status_code == 403, refused.text
+        assert "Only the requirement owner can reassign" in refused.text
+    moved = db_client.patch(f"{base}/{q['id']}", headers=BA, json=to_security)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["owner_id"] == str(team["security"])
 
 
 def test_reminders_then_escalation(
@@ -279,3 +314,200 @@ def test_old_non_phase_stakeholders_are_hidden_and_not_sent_questions(
     assert r.status_code == 200, r.text
     db_session.refresh(old)
     assert old.status == "removed"
+
+
+def _answered_question(db_client: TestClient, team: Any, req: Any) -> tuple[str, dict[str, Any]]:
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    q = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["po"])}
+    ).json()
+    db_client.post(f"{base}/send", headers=BA, json={"question_ids": [q["id"]]})
+    po = as_user("po@example.test")
+    ans = db_client.post(f"{base}/{q['id']}/answers", headers=po, json={"body": "SAR 50,000"})
+    assert ans.status_code == 201, ans.text
+    sent = db_client.post(f"{base}/{q['id']}/send-for-review", headers=po)
+    assert sent.status_code == 200, sent.text
+    return base, {**q, "answer_id": ans.json()["id"]}
+
+
+def test_members_reply_to_an_answer(db_client: TestClient, team: Any, req: Any) -> None:
+    _, q = _answered_question(db_client, team, req)
+    comments = f"/api/v1/requirements/{req['id']}/comments"
+    reply = {"entity_type": "answer", "entity_id": q["answer_id"], "body": "Per day, per user?"}
+    r = db_client.post(comments, headers=as_user("dev@example.test"), json=reply)
+    assert r.status_code == 201, r.text
+    listed = db_client.get(
+        comments, headers=BA, params={"entity_type": "answer", "entity_id": q["answer_id"]}
+    ).json()
+    assert [c["body"] for c in listed] == ["Per day, per user?"]
+    # A reply must target an answer of this requirement.
+    stray = {**reply, "entity_id": str(team["po"])}
+    assert db_client.post(comments, headers=BA, json=stray).status_code == 422
+
+
+def test_ai_drafts_reviewers_edit_and_the_owner_confirms(
+    db_client: TestClient,
+    team: Any,
+    req: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    db_session: Session,
+) -> None:
+    base, q = _answered_question(db_client, team, req)
+    comments = f"/api/v1/requirements/{req['id']}/comments"
+    db_client.post(
+        comments,
+        headers=as_user("security@example.test"),
+        json={"entity_type": "answer", "entity_id": q["answer_id"], "body": "Per user, per day"},
+    )
+    db_client.post(
+        comments,
+        headers=as_user("qa@example.test"),
+        json={"entity_type": "question", "entity_id": q["id"], "body": "Weekends too"},
+    )
+    seen: dict[str, Any] = {}
+    real_generate = stakeholders_service.ai.generate
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return real_generate(*args, **kwargs)
+
+    monkeypatch.setattr(stakeholders_service.ai, "generate", spy)
+    url = f"{base}/{q['id']}"
+    dev, po = as_user("dev@example.test"), as_user("po@example.test")
+    # Nothing to confirm before the AI has drafted.
+    early = db_client.post(f"{url}/confirm-question", headers=BA, json={})
+    assert early.status_code == 409
+    assert "with AI first" in early.text
+
+    # Only the requirement owner asks the AI for a draft; it is kept on the question.
+    for other in (dev, po):
+        assert db_client.post(f"{url}/final-answer/draft", headers=other).status_code == 403
+    drafted = db_client.post(f"{url}/final-answer/draft", headers=BA)
+    assert drafted.status_code == 200, drafted.text
+    assert drafted.json()["final_draft"] == "SAR 50,000"  # no route: offline fallback
+    assert drafted.json()["final_draft_model"] == "heuristic-v1"
+    assert drafted.json()["status"] == "answered"
+    assert seen["task"] == "answer_synthesis"
+    for said in ("SAR 50,000", "Reply to answer 1 by Security: Per user, per day", "Weekends too"):
+        assert said in seen["prompt"]
+
+    # A reviewer adds their input to the draft; members who are not editors cannot.
+    edit = {"final_answer": "SAR 50,000 per user per day"}
+    assert db_client.patch(f"{url}/final-answer/draft", headers=dev, json=edit).status_code == 403
+    edited = db_client.patch(f"{url}/final-answer/draft", headers=po, json=edit)
+    assert edited.json()["final_draft"] == edit["final_answer"]
+
+    # Only the requirement owner (the BA who created it) confirms.
+    refused = db_client.post(f"{url}/confirm-question", headers=po, json={})
+    assert refused.status_code == 403
+    assert "Only the person who confirms" in refused.text
+    final = {"final_answer": "SAR 50,000 per user per day, weekends included"}
+    ok = db_client.post(f"{url}/confirm-question", headers=BA, json=final)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["status"] == "confirmed"
+    assert ok.json()["final_answer"] == final["final_answer"]
+    assert ok.json()["final_answer_ai_drafted"] is True
+    # Later stages use the confirmed final answer.
+    used = stakeholders.questions_with_answers(db_session, UUID(req["id"]))
+    assert [x.accepted_answer for x in used if x.key == q["key"]] == [final["final_answer"]]
+    # Only the owner reopens; reopening clears the final answer and the draft.
+    why = {"reason": "Say whether the limit is per payment"}
+    assert db_client.post(f"{url}/reopen", headers=po, json=why).status_code == 403
+    reopened = db_client.post(f"{url}/reopen", headers=BA, json=why).json()
+    assert (reopened["status"], reopened["final_answer"], reopened["final_draft"]) == (
+        "open",
+        None,
+        None,
+    )
+
+
+def test_the_assignee_sends_for_review_and_the_owner_can_reopen(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    q = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["po"])}
+    ).json()
+    db_client.post(f"{base}/send", headers=BA, json={"question_ids": [q["id"]]})
+    url, po = f"{base}/{q['id']}", as_user("po@example.test")
+    # Nothing to send before answering.
+    assert db_client.post(f"{url}/send-for-review", headers=po).status_code == 409
+    # The assignee can answer more than once; the question stays with them until they send it.
+    for body in ("SAR 50,000", "Per user, per day"):
+        assert db_client.post(f"{url}/answers", headers=po, json={"body": body}).status_code == 201
+    assert db_client.get(base, headers=BA).json()[0]["status"] == "open"
+    assert db_client.post(f"{url}/final-answer/draft", headers=BA).status_code == 409
+    # Only the assignee sends it for review; the requirement owner is told.
+    assert db_client.post(f"{url}/send-for-review", headers=BA).status_code == 403
+    sent = db_client.post(f"{url}/send-for-review", headers=po)
+    assert sent.json()["status"] == "answered"
+    assert any("ready for review" in n["title"] for n in _unread(db_client, "ba@example.test"))
+    # In review: no more answers until the owner reopens it for the assignee.
+    late = {"body": "One more thing"}
+    assert db_client.post(f"{url}/answers", headers=po, json=late).status_code == 409
+    # Reopening needs a reason; the assignee sees it and it stays in the discussion.
+    assert db_client.post(f"{url}/reopen", headers=BA, json={}).status_code == 422
+    why = {"reason": "Is it per user or per account?"}
+    assert db_client.post(f"{url}/reopen", headers=BA, json=why).json()["status"] == "open"
+    told = [n for n in _unread(db_client, "po@example.test") if "reopened" in n["title"]]
+    assert [n["body"] for n in told] == ["Is it per user or per account?"]
+    # It goes into the reopen history, not the discussion.
+    thread = db_client.get(
+        f"/api/v1/requirements/{req['id']}/comments",
+        headers=BA,
+        params={"entity_type": "question", "entity_id": q["id"]},
+    ).json()
+    assert thread == []
+    history = db_client.get(base, headers=BA).json()[0]["reopens"]
+    assert [(r["reason"], r["from_status"]) for r in history] == [
+        ("Is it per user or per account?", "answered")
+    ]
+    assert history[0]["by_name"]
+    assert db_client.post(f"{url}/answers", headers=po, json=late).status_code == 201
+
+
+def test_the_assignee_gets_ai_help_writing_an_answer(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    q = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["po"])}
+    ).json()
+    db_client.post(f"{base}/send", headers=BA, json={"question_ids": [q["id"]]})
+    url, po = f"{base}/{q['id']}", as_user("po@example.test")
+    # Only the assignee asks for help.
+    assert db_client.post(f"{url}/answers/assist", headers=BA, json={}).status_code == 403
+    # With no route for the task, the offline fallback keeps their notes...
+    notes = db_client.post(f"{url}/answers/assist", headers=po, json={"notes": "SAR 50,000"})
+    assert notes.json()["answer"] == "SAR 50,000"
+    # ...or, from nothing, leaves a gap for them to fill.
+    blank = db_client.post(f"{url}/answers/assist", headers=po, json={}).json()
+    assert "[confirm:" in blank["answer"]
+    assert blank["needs_your_input"]
+    # A gap left in the text cannot be submitted.
+    gap = {"body": blank["answer"], "ai_assisted": True}
+    assert db_client.post(f"{url}/answers", headers=po, json=gap).status_code == 422
+    done = {"body": "SAR 50,000 per day", "ai_assisted": True}
+    assert db_client.post(f"{url}/answers", headers=po, json=done).json()["ai_assisted"] is True
+
+
+def test_the_owner_never_confirms_their_own_answer(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    # The BA owns the requirement here and is also the one asked; the question was sent by the
+    # PM, so the PM confirms instead.
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    pm = as_user("pm@example.test")
+    q = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["ba"])}
+    ).json()
+    sent = db_client.post(f"{base}/send", headers=pm, json={"question_ids": [q["id"]]})
+    assert sent.status_code == 200, sent.text
+    url = f"{base}/{q['id']}"
+    db_client.post(f"{url}/answers", headers=BA, json={"body": "SAR 50,000"})
+    db_client.post(f"{url}/send-for-review", headers=BA)
+    assert db_client.get(base, headers=BA).json()[0]["confirmer_id"] == str(team["pm"])
+    assert db_client.post(f"{url}/final-answer/draft", headers=BA).status_code == 403
+    assert db_client.post(f"{url}/final-answer/draft", headers=pm).status_code == 200
+    assert db_client.post(f"{url}/confirm-question", headers=BA, json={}).status_code == 403
+    assert db_client.post(f"{url}/confirm-question", headers=pm, json={}).status_code == 200

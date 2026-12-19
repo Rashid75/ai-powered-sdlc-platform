@@ -116,7 +116,17 @@ export interface Answer {
   author_name: string | null;
   body: string;
   is_accepted: boolean;
+  /** Written with "Help me write with AI". */
+  ai_assisted?: boolean;
   created_at: string;
+}
+
+/** An AI draft of an assignee's answer: gaps marked [confirm: ...] need their input. */
+export interface AnswerAssist {
+  answer: string;
+  needs_your_input: string[];
+  provider_kind: string;
+  model_id: string;
 }
 
 export interface Question {
@@ -137,6 +147,30 @@ export interface Question {
   origin: string;
   is_overdue: boolean;
   answers: Answer[];
+  /** The AI draft of the final answer: reviewers edit it, the requirement owner confirms it. */
+  final_draft?: string | null;
+  final_draft_open_points?: string[];
+  final_draft_contradictions?: string[];
+  final_draft_model?: string | null;
+  final_draft_at?: string | null;
+  /** The confirmed answer later stages use. */
+  final_answer?: string | null;
+  final_answer_ai_drafted?: boolean | null;
+  final_confirmed_at?: string | null;
+  /** Who reviews and confirms the final answer: the requirement owner, or the reviewer who
+   * raised the question; never the person who answered it. */
+  confirmer_id?: Uuid | null;
+  confirmer_name?: string | null;
+  raised_in_review?: boolean;
+  /** Newest first: each time the requirement owner sent it back to the assignee, and why. */
+  reopens?: Reopen[];
+}
+
+export interface Reopen {
+  reason: string;
+  from_status: string | null;
+  by_name: string | null;
+  created_at: string;
 }
 
 export interface Assignment {
@@ -318,6 +352,23 @@ export interface Review {
   comment: string | null;
   mfa_verified: boolean;
   decided_at: string | null;
+  created_at?: string;
+}
+
+/** One change asked for in a "Request changes" comment (one per line), ticked off by an editor. */
+export interface ChangeRequest {
+  id: Uuid;
+  review_id: Uuid;
+  version_label: string;
+  /** review (Validate) or signoff (Approve). */
+  stage: string;
+  text: string;
+  status: 'open' | 'done';
+  resolution: string | null;
+  resolved_by_name: string | null;
+  resolved_at: string | null;
+  requested_by_name: string | null;
+  created_at: string;
 }
 
 export interface Transition {
@@ -384,6 +435,8 @@ export interface Dashboard {
 export interface Notification {
   id: Uuid;
   title: string;
+  /** Extra detail, e.g. the reason given for rejecting or requesting changes. */
+  body?: string | null;
   link: string | null;
   read_at: string | null;
   created_at: string;

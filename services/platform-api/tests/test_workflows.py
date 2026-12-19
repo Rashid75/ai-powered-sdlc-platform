@@ -336,8 +336,117 @@ def test_report_missing_requirement(db_client: TestClient, ready_req: Any) -> No
     qurl = f"{base}/questions/{raised[0]['id']}"
     ans = db_client.post(f"{qurl}/answers", headers=PO, json={"body": "Held to the next run"})
     assert ans.status_code in (200, 201), ans.text
+    assert db_client.post(f"{qurl}/send-for-review", headers=PO).status_code == 200
     assert db_client.post(f"{base}/transitions", headers=BA, json=move).status_code == 409
-    ok = db_client.post(f"{qurl}/confirm", headers=BA, json={"answer_id": ans.json()["id"]})
+    # The reviewer who raised it confirms it, not the requirement owner (the BA here).
+    comp_user = as_user("compliance@example.test", mfa=False)
+    raised_q = next(
+        q
+        for q in db_client.get(f"{base}/questions", headers=BA).json()
+        if q["id"] == raised[0]["id"]
+    )
+    assert (raised_q["raised_in_review"], raised_q["confirmer_id"]) == (
+        True,
+        str(team["compliance"]),
+    )
+    assert db_client.post(f"{qurl}/final-answer/draft", headers=BA).status_code == 403
+    assert db_client.post(f"{qurl}/final-answer/draft", headers=comp_user).status_code == 200
+    assert db_client.post(f"{qurl}/confirm-question", headers=BA, json={}).status_code == 403
+    ok = db_client.post(f"{qurl}/confirm-question", headers=comp_user, json={})
     assert ok.status_code == 200, ok.text
     r = db_client.post(f"{base}/transitions", headers=BA, json=move)
     assert r.status_code == 200, r.text
+
+
+def test_requested_changes_become_a_checklist(db_client: TestClient, ready_req: Any) -> None:
+    base = ready_req["base"]
+    reviews = _send_for_review(db_client, base)
+    sec = next(r for r in reviews if r["role"] == "security")
+    sec_h = as_user("security@example.test", mfa=False)
+    r = db_client.post(
+        f"{base}/reviews/{sec['id']}/decision",
+        headers=sec_h,
+        json={
+            "decision": "changes_requested",
+            "comment": "- Add an MFA rule\n\n2. Name the OTP channel",
+        },
+    )
+    assert r.status_code == 200
+    changes = db_client.get(f"{base}/change-requests", headers=BA).json()
+    assert [(c["text"], c["status"], c["stage"]) for c in changes] == [
+        ("Add an MFA rule", "open", "review"),
+        ("Name the OTP channel", "open", "review"),
+    ]
+    assert changes[0]["requested_by_name"]
+    gate = db_client.get(f"{base}/gate", headers=BA).json()
+    check = next(c for c in gate["checks"] if c["key"] == "changes")
+    assert (check["passed"], check["detail"]) == (False, "2 requested changes still open")
+    # Not back to review until every change is ticked off.
+    blocked = db_client.post(f"{base}/send-for-review", headers=BA, json={})
+    assert blocked.status_code == 409
+    assert "requested changes" in blocked.json()["error"]["message"]
+    url = f"{base}/change-requests/{{}}"
+    first, second = changes[0]["id"], changes[1]["id"]
+    assert db_client.post(url.format(first), headers=BA, json={"done": True}).status_code == 422
+    other = db_client.post(
+        url.format(first), headers=as_user("dev@example.test"), json={"resolution": "Did it"}
+    )
+    assert other.status_code == 403
+    done = db_client.post(url.format(first), headers=BA, json={"resolution": "Added BR-09"})
+    assert done.status_code == 200
+    body = done.json()
+    assert (body["status"], body["resolution"]) == ("done", "Added BR-09")
+    assert body["resolved_by_name"]
+    # Unticking opens it again.
+    undo = db_client.post(url.format(first), headers=BA, json={"done": False})
+    assert (undo.json()["status"], undo.json()["resolution"]) == ("open", None)
+    for cid in (first, second):
+        db_client.post(url.format(cid), headers=BA, json={"resolution": "Updated the rules"})
+    again = db_client.post(f"{base}/send-for-review", headers=BA, json={})
+    assert again.status_code == 201, again.text
+
+
+def test_split_changes() -> None:
+    from app.modules.workflows.service import split_changes
+
+    assert split_changes("* one\n\n  • two \n3) three\nplain") == ["one", "two", "three", "plain"]
+
+
+def test_requested_changes_are_frozen_once_back_in_review(
+    db_client: TestClient, ready_req: Any
+) -> None:
+    base = ready_req["base"]
+    reviews = _send_for_review(db_client, base)
+    sec = next(r for r in reviews if r["role"] == "security")
+    db_client.post(
+        f"{base}/reviews/{sec['id']}/decision",
+        headers=as_user("security@example.test", mfa=False),
+        json={"decision": "changes_requested", "comment": "Add an MFA rule"},
+    )
+    (change,) = db_client.get(f"{base}/change-requests", headers=BA).json()
+    url = f"{base}/change-requests/{change['id']}"
+    db_client.post(url, headers=BA, json={"resolution": "Added BR-09"})
+    _send_for_review(db_client, base)
+    for body in ({"done": False}, {"resolution": "Changed my mind"}):
+        r = db_client.post(url, headers=PO, json=body)
+        assert r.status_code == 409, r.text
+    (kept,) = db_client.get(f"{base}/change-requests", headers=BA).json()
+    assert (kept["status"], kept["resolution"]) == ("done", "Added BR-09")
+
+
+def test_rejecting_tells_the_owner_why(db_client: TestClient, ready_req: Any) -> None:
+    base = ready_req["base"]
+    reviews = _submit(db_client, base)
+    sec = next(r for r in reviews if r["role"] == "security")
+    r = db_client.post(
+        f"{base}/reviews/{sec['id']}/decision",
+        headers=as_user("security@example.test"),
+        json={"decision": "rejected", "comment": "Out of scope for 2027\nReplaced by REQ-004"},
+    )
+    assert r.status_code == 200, r.text
+    assert db_client.get(base, headers=BA).json()["status"] == "rejected"
+    notes = db_client.get("/api/v1/me/notifications", headers=BA).json()["items"]
+    rejected = next(n for n in notes if "rejected by" in n["title"])
+    assert rejected["body"] == "Out of scope for 2027\nReplaced by REQ-004"
+    # Rejecting is final: it leaves no checklist to work through.
+    assert db_client.get(f"{base}/change-requests", headers=BA).json() == []

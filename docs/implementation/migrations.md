@@ -25,6 +25,9 @@ run and `test_models_match_migrations` fails on any model/migration drift.
 | `0017_simplify_stakeholder_roles` | `policies` | templates v+1 with business-requirement-phase roles only | [8](stage-8-business-requirement-screens.md) |
 | `0018_review_rounds` | `workflows` | reviews.kind (review / signoff), reviews.checklist | [8](stage-8-business-requirement-screens.md) |
 | `0019_ai_change_requests` | `ai_providers` | change_requests (four-eyes approval of risky AI settings) | [8](stage-8-business-requirement-screens.md) |
+| `0020_question_final_answer` | `stakeholders` | questions.final_draft_* (AI draft, reviewer edits) and final_answer (confirmed by the requirement owner); comments may target an answer | [8](stage-8-business-requirement-screens.md) |
+| `0021_answer_help_and_reopen_history` | `stakeholders` | answers.ai_assisted ("Help me write with AI"); question_reopens (who reopened a question, when and why; replaces "Reopened:" comments) | [8](stage-8-business-requirement-screens.md) |
+| `0022_question_confirmer` | `stakeholders` | questions.confirmer_id (the reviewer who raised a question confirms its final answer) | [8](stage-8-business-requirement-screens.md) |
 
 Apply: `uv run alembic upgrade head` (dev DB) — the test DB is migrated by the test fixture.
 New module: `uv run python scripts/new_module_migration.py <NNNN> <slug> <schema>`.

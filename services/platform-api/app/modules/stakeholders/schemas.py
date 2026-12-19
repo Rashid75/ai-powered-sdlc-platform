@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
 Option = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+Point = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class _In(BaseModel):
@@ -95,6 +96,34 @@ class SendIn(_In):
 class AnswerIn(_In):
     body: Text
     selected_option: Option | None = None
+    ai_assisted: bool = False
+
+
+class AnswerAssistIn(_In):
+    """The assignee's rough notes, if any; the AI may also draft from the requirement alone."""
+
+    notes: Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)] = ""
+
+
+class AnswerAssistAI(BaseModel):
+    """What the AI must return when helping an assignee write their answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: str = Field(
+        max_length=5000,
+        description="The draft answer; [confirm: ...] where a fact must come from the person",
+    )
+    needs_your_input: list[Point] = Field(
+        max_length=10, description="Each fact the person must supply or check before submitting"
+    )
+
+
+class AnswerAssistOut(BaseModel):
+    answer: str
+    needs_your_input: list[str]
+    provider_kind: str
+    model_id: str
 
 
 class AnswerOut(BaseModel):
@@ -106,6 +135,17 @@ class AnswerOut(BaseModel):
     body: str
     selected_option: str | None
     is_accepted: bool
+    ai_assisted: bool = False
+    created_at: datetime
+
+
+class ReopenOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    reason: str
+    from_status: str | None
+    created_by: UUID
+    by_name: str | None = None
     created_at: datetime
 
 
@@ -132,16 +172,62 @@ class QuestionOut(BaseModel):
     reminder_count: int
     escalated_at: datetime | None
     close_reason: str | None
+    final_draft: str | None = None
+    final_draft_open_points: list[str] = Field(default_factory=list)
+    final_draft_contradictions: list[str] = Field(default_factory=list)
+    final_draft_model: str | None = None
+    final_draft_at: datetime | None = None
+    final_answer: str | None = None
+    final_answer_ai_drafted: bool | None = None
+    final_confirmed_at: datetime | None = None
     created_at: datetime
     is_overdue: bool = False
     answers: list[AnswerOut] = Field(default_factory=list)
+    # Who reviews and confirms the final answer (the requirement owner, or the reviewer who
+    # raised the question; never the person who answered it).
+    confirmer_id: UUID | None = None
+    confirmer_name: str | None = None
+    raised_in_review: bool = False
+    # Newest first: each time the owner sent it back to the assignee, and why.
+    reopens: list[ReopenOut] = Field(default_factory=list)
 
 
-class ConfirmAnswerIn(_In):
-    answer_id: UUID
+class FinalAnswerAI(BaseModel):
+    """What the AI must return when drafting a final answer (validated before use)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    final_answer: str = Field(
+        max_length=5000,
+        description="One combined answer; empty when the inputs contradict each other",
+    )
+    open_points: list[Point] = Field(
+        max_length=10, description="What is still unclear or needs a follow-up before confirming"
+    )
+    contradictions: list[Point] = Field(
+        max_length=10, description="Where the inputs disagree; never resolved by the AI"
+    )
+
+
+class FinalDraftEdit(_In):
+    """A reviewer's edit of the AI draft (their input added to it)."""
+
+    final_answer: Text
+
+
+class ConfirmQuestionIn(_In):
+    """The requirement owner confirms the draft, optionally with a last edit."""
+
+    final_answer: Text | None = None
 
 
 class CloseIn(_In):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=2000)]
+
+
+class ReopenIn(_In):
+    """Why the question goes back to its assignee: shown to them and kept in the discussion."""
+
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=2000)]
 
 
@@ -197,7 +283,7 @@ class DecisionOut(BaseModel):
 
 
 class CommentIn(_In):
-    entity_type: Literal["requirement", "item", "question", "conflict"] = "requirement"
+    entity_type: Literal["requirement", "item", "question", "answer", "conflict"] = "requirement"
     entity_id: UUID | None = None
     parent_id: UUID | None = None
     body: Text

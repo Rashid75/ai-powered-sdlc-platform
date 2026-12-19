@@ -13,6 +13,8 @@ from app.modules.requirements import contracts as requirements
 from app.modules.stakeholders import service
 from app.modules.stakeholders.models import Comment, Question
 from app.modules.stakeholders.schemas import (
+    AnswerAssistIn,
+    AnswerAssistOut,
     AnswerIn,
     AnswerOut,
     AssignmentIn,
@@ -21,15 +23,18 @@ from app.modules.stakeholders.schemas import (
     CommentEdit,
     CommentIn,
     CommentOut,
-    ConfirmAnswerIn,
+    ConfirmQuestionIn,
     ConflictIn,
     ConflictOut,
     DecisionIn,
     DecisionOut,
+    FinalDraftEdit,
     QuestionCreate,
     QuestionOut,
     QuestionUpdate,
     RemindIn,
+    ReopenIn,
+    ReopenOut,
     SendIn,
     SendPlanIn,
     SendPlanOut,
@@ -49,8 +54,18 @@ def _names(session: Session, ids: list[UUID | None]) -> dict[UUID, str]:
 
 def _questions_out(session: Session, qs: list[Question]) -> list[QuestionOut]:
     answers = service.answers_for(session, [q.id for q in qs])
+    reopens = service.reopens_for(session, [q.id for q in qs])
+    owners = {
+        rid: requirements.load_requirement(session, rid).owner_id
+        for rid in {q.requirement_id for q in qs}
+    }
+    confirmers = {q.id: service.confirmer_of(q, owners[q.requirement_id]) for q in qs}
     names = _names(
-        session, [q.owner_id for q in qs] + [a.author_id for lst in answers.values() for a in lst]
+        session,
+        [q.owner_id for q in qs]
+        + [a.author_id for lst in answers.values() for a in lst]
+        + [r.created_by for lst in reopens.values() for r in lst]
+        + list(confirmers.values()),
     )
     today = date.today()
     out = []
@@ -63,6 +78,14 @@ def _questions_out(session: Session, qs: list[Question]) -> list[QuestionOut]:
             ao = AnswerOut.model_validate(a)
             ao.author_name = names.get(a.author_id)
             o.answers.append(ao)
+        o.confirmer_id = confirmers[q.id]
+        o.confirmer_name = names.get(confirmers[q.id])
+        o.raised_in_review = q.confirmer_id is not None
+        o.reopens = []
+        for r in reopens.get(q.id, []):
+            ro = ReopenOut.model_validate(r)
+            ro.by_name = names.get(r.created_by)
+            o.reopens.append(ro)
         out.append(o)
     return out
 
@@ -245,23 +268,71 @@ def answer(
     )
 
 
-@router.post(f"{R}/questions/{{question_id}}/confirm")
-def confirm(
+@router.post(f"{R}/questions/{{question_id}}/answers/assist")
+def assist_answer(
     requirement_id: UUID,
     question_id: UUID,
-    data: ConfirmAnswerIn,
+    data: AnswerAssistIn,
+    actor: CurrentActor,
+    session: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> AnswerAssistOut:
+    """Assignee only: an AI draft of their answer, for them to edit and submit (not saved)."""
+    return service.assist_answer(session, settings, actor, requirement_id, question_id, data)
+
+
+@router.post(f"{R}/questions/{{question_id}}/send-for-review")
+def send_for_review(
+    requirement_id: UUID, question_id: UUID, actor: CurrentActor, session: DbSession
+) -> QuestionOut:
+    q = service.send_for_review(session, actor, requirement_id, question_id)
+    return _questions_out(session, [q])[0]
+
+
+@router.post(f"{R}/questions/{{question_id}}/final-answer/draft")
+def draft_final_answer(
+    requirement_id: UUID,
+    question_id: UUID,
+    actor: CurrentActor,
+    session: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> QuestionOut:
+    """AI draft of the final answer from the answers, replies and discussion, kept on the
+    question for reviewers to edit and the requirement owner to confirm."""
+    q = service.draft_final_answer(session, settings, actor, requirement_id, question_id)
+    return _questions_out(session, [q])[0]
+
+
+@router.patch(f"{R}/questions/{{question_id}}/final-answer/draft")
+def edit_final_draft(
+    requirement_id: UUID,
+    question_id: UUID,
+    data: FinalDraftEdit,
     actor: CurrentActor,
     session: DbSession,
 ) -> QuestionOut:
-    q = service.confirm_answer(session, actor, requirement_id, question_id, data.answer_id)
+    q = service.edit_final_draft(session, actor, requirement_id, question_id, data.final_answer)
+    return _questions_out(session, [q])[0]
+
+
+@router.post(f"{R}/questions/{{question_id}}/confirm-question")
+def confirm_question(
+    requirement_id: UUID,
+    question_id: UUID,
+    data: ConfirmQuestionIn,
+    actor: CurrentActor,
+    session: DbSession,
+) -> QuestionOut:
+    q = service.confirm_question(session, actor, requirement_id, question_id, data.final_answer)
     return _questions_out(session, [q])[0]
 
 
 @router.post(f"{R}/questions/{{question_id}}/reopen")
 def reopen(
-    requirement_id: UUID, question_id: UUID, actor: CurrentActor, session: DbSession
+    requirement_id: UUID, question_id: UUID, data: ReopenIn, actor: CurrentActor, session: DbSession
 ) -> QuestionOut:
-    return _questions_out(session, [service.reopen(session, actor, requirement_id, question_id)])[0]
+    q = service.reopen(session, actor, requirement_id, question_id, data.reason)
+    return _questions_out(session, [q])[0]
 
 
 @router.post(f"{R}/questions/{{question_id}}/close")
