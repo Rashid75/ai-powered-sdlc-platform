@@ -83,6 +83,9 @@ export const endpoints = {
   aiModels: () => get<AIModel[]>('/admin/ai/models'),
   createAiModel: (body: Record<string, unknown>) => post<AIModel>('/admin/ai/models', body),
   updateAiModel: (id: string, body: Record<string, unknown>) => patch<AIModel | AIChangeRequest>(`/admin/ai/models/${id}`, body),
+  /** Refused (409) while a task is routed to the model, or to any model of the provider. */
+  deleteAiProvider: async (id: string) => { await api.delete(`/admin/ai/providers/${id}`); },
+  deleteAiModel: async (id: string) => { await api.delete(`/admin/ai/models/${id}`); },
   aiRoutes: () => get<AIRoute[]>('/admin/ai/routes'),
   setAiRoute: (task: string, modelPk: string) =>
     put<AIRoute | AIChangeRequest>(`/admin/ai/routes/${task}`, { model_pk: modelPk, is_enabled: true }),

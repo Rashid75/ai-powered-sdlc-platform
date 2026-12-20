@@ -26,6 +26,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
@@ -183,11 +184,54 @@ function Setting({ label, ok, children }: { label: string; ok?: boolean; childre
   );
 }
 
-function Providers({ providers, pending, refresh, submit }: {
-  providers: AIProvider[]; pending: AIChangeRequest[]; refresh: () => void; submit: Submit;
+/** Asks before deleting; the API refuses anything still routed and records the deletion. */
+function ConfirmDelete({ title, children, onClose, onConfirm }: {
+  title: string; children: ReactNode; onClose: () => void; onConfirm: () => Promise<unknown>;
+}) {
+  const action = useAction();
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs">
+      <DialogTitle>{title}</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" component="div">{children}</Typography>
+        <Typography variant="body2" sx={{ ...muted, mt: 1.5 }}>
+          This cannot be undone. Past usage records and the audit trail are kept.
+        </Typography>
+        <ActionError error={action.error} />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button color="error" variant="contained" disabled={action.busy} onClick={() => void action.run(onConfirm, onClose)}>
+          Delete
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+/** Tasks currently routed to any of the given models. */
+const tasksOn = (routes: AIRoute[], modelIds: string[]) =>
+  routes.filter((r) => modelIds.includes(r.model_pk)).map((r) => humanize(r.task));
+
+function DeleteButton({ label, blockedBy, onClick }: { label: string; blockedBy: string | null; onClick: () => void }) {
+  const button = (
+    <Button size="small" color="error" disabled={blockedBy !== null} onClick={onClick} aria-label={label}>Delete</Button>
+  );
+  return blockedBy ? <Tooltip title={blockedBy}><span>{button}</span></Tooltip> : button;
+}
+
+function Providers({ providers, models, routes, pending, refresh, submit }: {
+  providers: AIProvider[]; models: AIModel[]; routes: AIRoute[]; pending: AIChangeRequest[]; refresh: () => void; submit: Submit;
 }) {
   const [editing, setEditing] = useState<AIProvider | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<AIProvider | null>(null);
   const action = useAction();
+  const modelsOf = (id: string) => models.filter((m) => m.provider_id === id);
+  const blocked = (p: AIProvider) => {
+    if (p.kind === LOCAL) return 'The local rules engine is the fallback for every task and cannot be deleted.';
+    const tasks = tasksOn(routes, modelsOf(p.id).map((m) => m.id));
+    return tasks.length ? `Handles ${tasks.join(', ')}. Route those tasks elsewhere first.` : null;
+  };
   return (
     <Card>
       <PanelHeader title="Providers" count={String(providers.length)}
@@ -203,6 +247,7 @@ function Providers({ providers, pending, refresh, submit }: {
               </Box>
               {pending.some((c) => c.target_id === p.id) && <Chip size="small" color="warning" variant="outlined" label="Pending approval" />}
               <Button size="small" aria-label={`Edit ${p.name}`} onClick={() => setEditing(p)}>Edit</Button>
+              <DeleteButton label={`Delete ${p.name}`} blockedBy={blocked(p)} onClick={() => setDeleting(p)} />
               <FormControlLabel label={p.is_enabled ? 'On' : 'Off'} sx={{ m: 0, '& .MuiFormControlLabel-label': { minWidth: 24, fontSize: 14 } }} control={
                 <Switch checked={p.is_enabled} disabled={action.busy} slotProps={{ input: { 'aria-label': `Enable ${p.name}` } }}
                   onChange={(e) => void action.run(submit(() => endpoints.updateAiProvider(p.id, { is_enabled: e.target.checked })), refresh)} />
@@ -233,6 +278,14 @@ function Providers({ providers, pending, refresh, submit }: {
       {editing && (
         <ProviderDialog provider={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); refresh(); }} />
+      )}
+      {deleting && (
+        <ConfirmDelete title={`Delete ${deleting.name}?`} onClose={() => { setDeleting(null); refresh(); }}
+          onConfirm={() => endpoints.deleteAiProvider(deleting.id)}>
+          {modelsOf(deleting.id).length
+            ? <>Its {modelsOf(deleting.id).length} model(s) are deleted too: {modelsOf(deleting.id).map((m) => m.display_name).join(', ')}. Pending approvals for it are cancelled.</>
+            : <>Pending approvals for it are cancelled.</>}
+        </ConfirmDelete>
       )}
     </Card>
   );
@@ -296,10 +349,15 @@ function ModelDialog({ providers, onClose, onSaved }: { providers: AIProvider[];
   );
 }
 
-function Models({ providers, models, refresh, submit }: {
-  providers: AIProvider[]; models: AIModel[]; refresh: () => void; submit: Submit;
+function Models({ providers, models, routes, refresh, submit }: {
+  providers: AIProvider[]; models: AIModel[]; routes: AIRoute[]; refresh: () => void; submit: Submit;
 }) {
   const [adding, setAdding] = useState(false);
+  const [deleting, setDeleting] = useState<AIModel | null>(null);
+  const blocked = (m: AIModel) => {
+    const tasks = tasksOn(routes, [m.id]);
+    return tasks.length ? `Handles ${tasks.join(', ')}. Route those tasks elsewhere first.` : null;
+  };
   const action = useAction();
   const name = (id: string) => providers.find((p) => p.id === id)?.name ?? '—';
   return (
@@ -311,7 +369,7 @@ function Models({ providers, models, refresh, submit }: {
           <TableHead>
             <TableRow>
               <TableCell>Model</TableCell><TableCell>Provider</TableCell><TableCell>Effort</TableCell>
-              <TableCell align="right">USD per M tokens, in / out</TableCell><TableCell align="right">Enabled</TableCell>
+              <TableCell align="right">USD per M tokens, in / out</TableCell><TableCell align="right">Enabled</TableCell><TableCell />
             </TableRow>
           </TableHead>
           <TableBody>
@@ -328,6 +386,9 @@ function Models({ providers, models, refresh, submit }: {
                   <Switch checked={m.is_enabled} disabled={action.busy} slotProps={{ input: { 'aria-label': `Enable ${m.display_name}` } }}
                     onChange={(e) => void action.run(submit(() => endpoints.updateAiModel(m.id, { is_enabled: e.target.checked })), refresh)} />
                 </TableCell>
+                <TableCell align="right">
+                  <DeleteButton label={`Delete ${m.display_name}`} blockedBy={blocked(m)} onClick={() => setDeleting(m)} />
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -335,6 +396,12 @@ function Models({ providers, models, refresh, submit }: {
       </TableContainer>
       <ActionError error={action.error} />
       {adding && <ModelDialog providers={providers} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); refresh(); }} />}
+      {deleting && (
+        <ConfirmDelete title={`Delete ${deleting.display_name}?`} onClose={() => { setDeleting(null); refresh(); }}
+          onConfirm={() => endpoints.deleteAiModel(deleting.id)}>
+          Model <strong>{deleting.model_id}</strong> on {name(deleting.provider_id)} is removed. Pending approvals for it are cancelled.
+        </ConfirmDelete>
+      )}
     </Card>
   );
 }
@@ -654,15 +721,17 @@ function AiAdmin() {
                   <Loadable state={providers}>
                     {(ps) => (
                       <Loadable state={models}>
-                        {(ms) => tab === 'tasks' ? (
+                        {(ms) => (
                           <Loadable state={routes}>
-                            {(rs) => <Routing routes={rs} providers={ps} models={ms} pending={pending} refresh={refresh} submit={submit} />}
+                            {(rs) => tab === 'tasks' ? (
+                              <Routing routes={rs} providers={ps} models={ms} pending={pending} refresh={refresh} submit={submit} />
+                            ) : (
+                              <>
+                                <Providers providers={ps} models={ms} routes={rs} pending={pending} refresh={refresh} submit={submit} />
+                                <Models providers={ps} models={ms} routes={rs} refresh={refresh} submit={submit} />
+                              </>
+                            )}
                           </Loadable>
-                        ) : (
-                          <>
-                            <Providers providers={ps} pending={pending} refresh={refresh} submit={submit} />
-                            <Models providers={ps} models={ms} refresh={refresh} submit={submit} />
-                          </>
                         )}
                       </Loadable>
                     )}

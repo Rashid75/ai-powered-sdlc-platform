@@ -175,4 +175,26 @@ describe('AI providers admin', () => {
     renderApp('/admin/ai');
     expect(await screen.findByText('AI providers are managed by a platform administrator.')).toBeInTheDocument();
   });
+
+  it('deletes an unrouted provider after confirmation and blocks routed or built-in ones', async () => {
+    signIn(['ai.configure']);
+    vi.mocked(endpoints.aiModels).mockResolvedValue([HEURISTIC, GW_MODEL]);
+    const delProvider = vi.spyOn(endpoints, 'deleteAiProvider').mockResolvedValue();
+    const user = userEvent.setup();
+    renderApp('/admin/ai');
+
+    await user.click(await screen.findByRole('tab', { name: 'Providers and models' }));
+    const providers = await screen.findByRole('list', { name: 'Providers' });
+    // The local engine is the fallback for every task; its model handles all tasks here.
+    expect(within(providers).getByRole('button', { name: 'Delete Local heuristic (offline)' })).toBeDisabled();
+    const models = screen.getByRole('table', { name: 'Models' });
+    expect(within(models).getByRole('button', { name: 'Delete Heuristic v1' })).toBeDisabled();
+    expect(within(models).getByRole('button', { name: 'Delete Claude Opus 5.5' })).toBeEnabled();
+
+    await user.click(within(providers).getByRole('button', { name: 'Delete KSA gateway' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete KSA gateway?' });
+    expect(within(dialog).getByText(/Claude Opus 5.5/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    expect(delProvider).toHaveBeenCalledWith('p-gw');
+  });
 });

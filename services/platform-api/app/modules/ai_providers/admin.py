@@ -452,6 +452,84 @@ def update_model(
     return m, request
 
 
+def _routed_tasks(session: Session, model_ids: list[UUID]) -> list[str]:
+    if not model_ids:
+        return []
+    return sorted(
+        session.scalars(select(TaskRoute.task).where(TaskRoute.model_pk.in_(model_ids))).all()
+    )
+
+
+def _refuse_if_routed(session: Session, model_ids: list[UUID], what: str) -> None:
+    tasks = _routed_tasks(session, model_ids)
+    if tasks:
+        names = ", ".join(t.replace("_", " ") for t in tasks)
+        raise BusinessRuleError(
+            f"Cannot delete {what}: it handles {names}. Route those tasks elsewhere first."
+        )
+
+
+def delete_model(session: Session, actor: Actor, model_pk: UUID) -> None:
+    """Removes a model that no task is routed to. Usage history keeps the model name."""
+    _require_admin(session, actor)
+    m = get_model(session, model_pk)
+    _refuse_if_routed(session, [m.id], f"model {m.model_id}")
+    _cancel_pending(session, actor, m.id, "Model deleted")
+    snapshot = {
+        "model_id": m.model_id,
+        "display_name": m.display_name,
+        "provider_id": str(m.provider_id),
+    }
+    session.delete(m)
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="ai_model.deleted",
+        entity_type="ai_model",
+        entity_id=model_pk,
+        summary=f"AI model {snapshot['model_id']} deleted",
+        changes=snapshot,
+    )
+
+
+def delete_provider(session: Session, actor: Actor, provider_id: UUID) -> None:
+    """Removes a provider and its models. The local rules engine cannot be deleted, and nothing
+    routed may be deleted. Usage history keeps provider kind and model names."""
+    _require_admin(session, actor)
+    p = get_provider(session, provider_id)
+    if p.kind == LOCAL:
+        raise BusinessRuleError(
+            "The local rules engine cannot be deleted: it is the fallback for every task."
+        )
+    models = list(session.scalars(select(AIModel).where(AIModel.provider_id == p.id)))
+    _refuse_if_routed(session, [m.id for m in models], f"provider {p.name}")
+    for m in models:
+        _cancel_pending(session, actor, m.id, "Provider deleted")
+    _cancel_pending(session, actor, p.id, "Provider deleted")
+    snapshot = {
+        "name": p.name,
+        "kind": p.kind,
+        "base_url": p.base_url,
+        "secret_ref": p.secret_ref,
+        "max_classification": p.max_classification,
+        "models": [m.model_id for m in models],
+    }
+    for m in models:
+        session.delete(m)
+    session.delete(p)
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="ai_provider.deleted",
+        entity_type="ai_provider",
+        entity_id=provider_id,
+        summary=f"AI provider {snapshot['name']} deleted with {len(models)} model(s)",
+        changes=snapshot,
+    )
+
+
 # ---------------------------------------------------------------- routes and budgets
 
 

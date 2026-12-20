@@ -115,6 +115,18 @@ def update_model(
     return _pending(response, session, request) if request else ModelOut.model_validate(model)
 
 
+@router.delete("/providers/{provider_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_provider(provider_id: UUID, actor: CurrentActor, session: DbSession) -> None:
+    """Deletes a provider and its models. Refused while any of its models handles a task."""
+    admin.delete_provider(session, actor, provider_id)
+
+
+@router.delete("/models/{model_pk}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_model(model_pk: UUID, actor: CurrentActor, session: DbSession) -> None:
+    """Deletes a model. Refused while a task is routed to it."""
+    admin.delete_model(session, actor, model_pk)
+
+
 @router.get("/routes")
 def list_routes(actor: CurrentActor, session: DbSession) -> list[RouteOut]:
     identity.require(session, actor, Permission.AI_CONFIGURE)
