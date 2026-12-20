@@ -1,7 +1,7 @@
 """Public interface of the stakeholders module."""
 
 from collections.abc import Sequence
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -35,7 +35,9 @@ class QuestionSummary(BaseModel):
 
 class GateCounts(BaseModel):
     mandatory_unanswered: int
+    # Conflicts a person raised block approval; the Answer Checker's warnings do not.
     open_conflicts: int
+    open_ai_warnings: int
     assigned_roles: list[str]
 
 
@@ -52,19 +54,16 @@ def gate_counts(session: Session, requirement_id: UUID) -> GateCounts:
         )
         or 0
     )
-    conflicts = (
-        session.scalar(
-            select(func.count())
-            .select_from(Conflict)
-            .where(Conflict.requirement_id == requirement_id, Conflict.status == "open")
-        )
-        or 0
-    )
+    open_ = [c for c in service.conflicts(session, requirement_id) if c.status == "open"]
+    ai_warnings = sum(1 for c in open_ if c.origin == "ai")
     roles = sorted(
         {a.role for a in service.assignments(session, requirement_id) if a.status == "assigned"}
     )
     return GateCounts(
-        mandatory_unanswered=int(mandatory), open_conflicts=int(conflicts), assigned_roles=roles
+        mandatory_unanswered=int(mandatory),
+        open_conflicts=len(open_) - ai_warnings,
+        open_ai_warnings=ai_warnings,
+        assigned_roles=roles,
     )
 
 
@@ -189,75 +188,98 @@ def add_ai_questions(
     return [QuestionSummary.model_validate(q, from_attributes=True) for q in created]
 
 
-def add_ai_assignments(
+def confirmed_answers(session: Session, requirement_id: UUID) -> list[dict[str, str]]:
+    """Each confirmed question with the one answer the owner confirmed."""
+    return [
+        {"question_key": q.key, "question": q.text, "answer": q.accepted_answer}
+        for q in questions_with_answers(session, requirement_id)
+        if q.status == "confirmed" and q.accepted_answer
+    ]
+
+
+def answer_warnings(session: Session, requirement_id: UUID) -> list[dict[str, Any]]:
+    """What the Answer Checker raised before, so it does not raise it again."""
+    keys = {q.id: q.key for q in service.questions(session, requirement_id)}
+    return [
+        {
+            "kind": c.kind,
+            "title": c.title,
+            "status": c.status,
+            "question_keys": [keys[i] for i in c.question_ids if i in keys],
+        }
+        for c in service.conflicts(session, requirement_id)
+    ]
+
+
+def store_answer_warnings(
     session: Session,
     actor: Actor,
     requirement_id: UUID,
-    suggestions: Sequence[dict[str, Any]],
+    conflicts: Sequence[dict[str, Any]],
+    undecided: Sequence[dict[str, Any]],
     *,
     agent_run_id: UUID,
-) -> int:
-    """AI suggestions are stored with status 'suggested'; a person applies them."""
-    from app.modules.identity import contracts as identity
+) -> tuple[int, int, int]:
+    """Store the Answer Checker's output as open warnings: (conflicts, undecided, skipped).
 
+    A warning must point at confirmed questions, and a conflict at two or more of them. One
+    raised before about the same questions is not raised again unless an answer was confirmed
+    anew since; open warnings whose answers changed are closed, as this run replaces them."""
     req = requirements.load_requirement(session, requirement_id)
-    count = 0
-    for s in suggestions:
-        uid = s["user_id"]
-        # Only business requirement phase roles, whatever the model suggested.
-        if s["role"] not in service.PHASE_ROLES:
-            continue
-        if not identity.is_project_member(session, uid, req.project_id):
-            continue
-        _, changed = service._upsert_assignment(
-            session,
-            actor,
-            req,
-            user_id=uid,
-            role=s["role"],
-            reason=s.get("reason"),
-            mandatory=bool(s.get("is_mandatory")),
-            origin="ai",
-            status="suggested",
-            agent_run_id=agent_run_id,
+    questions = service.questions(session, requirement_id)
+    confirmed = {q.key: q for q in questions if q.status == "confirmed"}
+    current = {q.id: q for q in confirmed.values()}
+    seen: set[tuple[str, frozenset[UUID]]] = set()
+    for old in service.conflicts(session, requirement_id):
+        changed = any(
+            i not in current or (current[i].final_confirmed_at or old.created_at) > old.created_at
+            for i in old.question_ids
         )
-        count += int(changed)
-    return count
-
-
-def add_ai_conflicts(
-    session: Session,
-    actor: Actor,
-    requirement_id: UUID,
-    items: Sequence[dict[str, Any]],
-    *,
-    agent_run_id: UUID,
-) -> int:
-    req = requirements.load_requirement(session, requirement_id)
-    open_titles = {
-        c.title.lower() for c in service.conflicts(session, requirement_id) if c.status == "open"
-    }
-    n = 0
-    for c in items:
-        if str(c["title"]).lower() in open_titles:
+        if not changed:
+            seen.add((old.kind, frozenset(old.question_ids)))
+        elif old.origin == "ai" and old.status == "open":
+            old.status, old.updated_by = "dismissed", actor.id
+            old.resolution_note = "An answer changed, so the answers were checked again"
+    stored = {"conflict": 0, "undecided": 0}
+    skipped = 0
+    for kind, raw in [("conflict", c) for c in conflicts] + [("undecided", u) for u in undecided]:
+        if kind == "conflict":
+            positions = [p for p in raw["positions"] if p["question_key"] in confirmed]
+            about = list(dict.fromkeys(confirmed[p["question_key"]].id for p in positions))
+        else:
+            positions = []
+            about = [confirmed[raw["question_key"]].id] if raw["question_key"] in confirmed else []
+        if len(about) < (2 if kind == "conflict" else 1) or (kind, frozenset(about)) in seen:
+            skipped += 1
             continue
         session.add(
             Conflict(
                 requirement_id=req.id,
                 project_id=req.project_id,
-                title=str(c["title"])[:200],
-                description=str(c["description"]),
-                positions=c.get("positions", []),
-                question_ids=c.get("question_ids", []),
+                kind=kind,
+                title=str(raw["title"])[:200],
+                description=str(raw["description"]),
+                positions=[
+                    {
+                        "user_id": str(confirmed[p["question_key"]].owner_id or req.owner_id),
+                        "question_key": p["question_key"],
+                        "position": p["position"],
+                    }
+                    for p in positions
+                ],
+                question_ids=about,
+                suggested_question=raw.get("follow_up_question"),
                 origin="ai",
                 agent_run_id=agent_run_id,
+                # Compared with final_confirmed_at above, so the clock, not the transaction start.
+                created_at=datetime.now(UTC),
                 created_by=actor.id,
                 updated_by=actor.id,
             )
         )
-        n += 1
+        stored[kind] += 1
     session.flush()
-    return n
+    return stored["conflict"], stored["undecided"], skipped
 
 
 def decisions_text(session: Session, requirement_id: UUID) -> list[dict[str, str]]:

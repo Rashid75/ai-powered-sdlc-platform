@@ -1,4 +1,3 @@
-import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -15,6 +14,8 @@ import { type ReactNode, useRef, useState } from 'react';
 
 import type { Template } from '../../shared/api/types';
 import { humanize } from '../../shared/ui/format';
+import { muted } from '../../shared/ui/styles';
+import { AttachFiles } from './AttachFiles';
 import { CHECKS, descriptionCheck, guessType, titleFrom, TYPES } from './freeTextRules';
 
 /** Free-text intake: the person describes the requirement in their own words (rules in freeTextRules.ts). */
@@ -45,11 +46,13 @@ interface Props {
   phase?: string;
   error?: ReactNode;
   projectPicker?: ReactNode;
+  files: File[];
+  onFiles: (files: File[]) => void;
   onCancel: () => void;
   onSubmit: (data: FreeTextSubmit, analyse: boolean) => void;
 }
 
-export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse, busy, phase, error, projectPicker, onCancel, onSubmit }: Props) {
+export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse, busy, phase, error, projectPicker, files, onFiles, onCancel, onSubmit }: Props) {
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState('medium');
   const [text, setText] = useState('');
@@ -79,11 +82,8 @@ export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse,
     <Grid container spacing={3}>
       <Grid size={{ xs: 12, lg: 8 }}>
         <Card>
-          <CardContent sx={{ p: { xs: 2, md: 4 } }}>
+          <CardContent sx={{ p: { xs: 2, md: 3 } }}>
             <Stack spacing={2.5}>
-              <Alert severity="warning">
-                Prototype: use dummy data only. Don’t enter customer, account or confidential company information.
-              </Alert>
               {projectPicker}
               <Grid container spacing={2.5}>
                 <Grid size={{ xs: 12, md: 8 }}>
@@ -102,12 +102,12 @@ export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse,
                   <Typography component="label" htmlFor="free-text" sx={{ fontWeight: 600 }}>
                     Describe the requirement in your own words
                   </Typography>
-                  <Typography variant="body2" color="text.secondary">{text.length} characters</Typography>
+                  <Typography variant="body2" sx={muted}>{text.length} characters</Typography>
                 </Stack>
                 <TextField id="free-text" fullWidth multiline minRows={8} value={text} inputRef={box}
                   onChange={(e) => setText(e.target.value)} slotProps={{ htmlInput: { maxLength: 20000 } }}
                   placeholder="e.g. Corporate users should be able to set up standing orders so recurring supplier payments go out automatically every month." />
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.75 }}>
+                <Typography variant="body2" sx={{ ...muted, mt: 0.75 }}>
                   Tip: say who needs it, what they need to do, why, and any rules or limits. Don’t worry about format — AI structures it.
                 </Typography>
               </div>
@@ -119,6 +119,7 @@ export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse,
                   ))}
                 </Stack>
               </div>
+              <AttachFiles files={files} onChange={onFiles} />
               {picking ? (
                 <TextField select label="Requirement type" value={type} onChange={(e) => { setChosenType(e.target.value); setPicking(false); }}
                   helperText={template ? `Uses the ${template.name} template.` : 'No active template for this type. Choose another type.'}
@@ -127,14 +128,14 @@ export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse,
                 </TextField>
               ) : text.trim().length >= 10 && (
                 <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} aria-label="Suggested type">
-                  <Typography variant="body2" color="text.secondary">
+                  <Typography variant="body2" sx={muted}>
                     {chosenType ? 'Type' : 'Looks like'}: <strong>{TYPES.find(([k]) => k === type)?.[1]}</strong>
                     {template ? ` · ${template.name} template` : ' · no active template for this type'}
                   </Typography>
                   <Button size="small" onClick={() => setPicking(true)}>Change</Button>
                 </Stack>
               )}
-              {needsProject ? <Typography color="text.secondary">Choose a project to save the requirement.</Typography>
+              {needsProject ? <Typography sx={muted}>Choose a project to save the requirement.</Typography>
                 : !canCreate && <Typography color="error">You cannot create requirements in this project.</Typography>}
               {error}
               {busy && phase && <LinearProgress aria-label={phase} />}
@@ -145,7 +146,7 @@ export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse,
               <Button variant="outlined" color="inherit" disabled={!ready} onClick={() => submit(false)}>Save draft</Button>
               {canAnalyse && (
                 <Button variant="contained" disabled={!ready} onClick={() => submit(true)}>
-                  {busy && phase ? phase : 'Analyse with AI'}
+                  {busy && phase ? phase : files.length ? 'Next: review document' : 'Analyse with AI'}
                 </Button>
               )}
             </Stack>
@@ -157,12 +158,12 @@ export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse,
           <Card>
             <CardContent>
               <Typography variant="h3" component="h2">Description check</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1.5 }}>
+              <Typography variant="body2" sx={{ ...muted, mt: 0.5, mb: 1.5 }}>
                 Updates as you type. Anything missing becomes a question from AI.
               </Typography>
               <Stack direction="row" spacing={1.5} sx={{ alignItems: 'center', mb: 2 }}>
                 <LinearProgress variant="determinate" value={(found / CHECKS.length) * 100} aria-label="Description check progress"
-                  sx={{ flexGrow: 1, height: 6, borderRadius: 3 }} />
+                  sx={{ flexGrow: 1, height: 6, borderRadius: 3, bgcolor: 'divider' }} />
                 <Typography variant="body2">{found} of {CHECKS.length} found</Typography>
               </Stack>
               <Stack spacing={1.5} component="ul" aria-label="Description check" sx={{ listStyle: 'none', p: 0, m: 0 }}>
@@ -170,7 +171,7 @@ export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse,
                   <Stack key={c.key} component="li" direction="row" sx={{ alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
                     <div>
                       <Typography sx={{ fontWeight: 500 }}>{c.title}</Typography>
-                      <Typography variant="caption" color="text.secondary">{c.detail}</Typography>
+                      <Typography variant="caption" sx={muted}>{c.detail}</Typography>
                     </div>
                     <Chip size="small" label={c.found ? 'Found' : 'AI will ask'} color={c.found ? 'success' : 'warning'} variant="outlined" />
                   </Stack>
@@ -197,7 +198,7 @@ export function FreeTextIntake({ templates, canCreate, needsProject, canAnalyse,
                 ))}
               </Stack>
               <Divider sx={{ my: 2 }} />
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="body2" sx={muted}>
                 You review every suggestion. Nothing is confirmed without a person’s approval.
               </Typography>
             </CardContent>

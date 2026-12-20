@@ -12,7 +12,7 @@ Kind = Literal["local_heuristic", "anthropic", "openai_compatible"]
 Classification = Literal["internal", "confidential", "restricted"]
 Task = Literal[
     "requirement_analysis",
-    "stakeholder_analysis",
+    "answer_check",
     "requirement_generation",
     "quality_check",
     "document_extraction",
@@ -26,7 +26,7 @@ def _check_ref(value: str | None) -> str | None:
     if value is not None and not secrets.valid_ref(value):
         raise ValueError("secret_ref must be UPPER_SNAKE_CASE (the value is never stored)")
     # AI keys live in their own namespace, so a provider can never pick up another
-    # integration's secret (e.g. the Jira token).
+    # integration's secret.
     if value is not None and not value.startswith("AI_"):
         raise ValueError("AI provider secrets must be named AI_<NAME> (APP_SECRET_AI_<NAME>)")
     return value

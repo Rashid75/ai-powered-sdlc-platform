@@ -28,7 +28,7 @@ from app.shared.actor import Actor
 RANK = {"internal": 0, "confidential": 1, "restricted": 2}
 TASKS = (
     "requirement_analysis",
-    "stakeholder_analysis",
+    "answer_check",
     "requirement_generation",
     "quality_check",
     "document_extraction",

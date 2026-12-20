@@ -13,6 +13,7 @@ import { humanize } from '../../shared/ui/format';
 import { RequireUser } from '../session/RequireUser';
 import { useSession } from '../session/useSession';
 import { AnalysisScreen } from './AnalysisScreen';
+import { ReviewDocument } from './ReviewDocument';
 import {
   lockedByElicitation, lockedByProgress, MORE_VIEWS, STAGE_LABELS, STAGE_VIEW, STAGES, unconfirmedCount, VIEW_ALIASES, viewStage,
   type TabProps,
@@ -27,8 +28,8 @@ import { IntakeScreen } from './stages/IntakeScreen';
 import { StakeholdersScreen } from './stages/StakeholdersScreen';
 import { ValidateScreen } from './stages/ValidateScreen';
 import { AgentsTab } from './tabs/AgentsTab';
-import { DocumentsTab } from './tabs/DocumentsTab';
 import { ItemsTab } from './tabs/ItemsTab';
+import { SourceDocumentsTab } from './tabs/SourceDocumentsTab';
 import { TraceTab } from './tabs/TraceTab';
 import { VersionsTab } from './tabs/VersionsTab';
 import { Lifecycle, RequirementHeader, StageHeader } from './WorkspaceHeader';
@@ -43,7 +44,8 @@ const SCREENS: Record<string, (p: TabProps) => React.ReactNode> = {
   validate: ValidateScreen,
   approve: ApproveScreen,
   handoff: HandoffScreen,
-  documents: DocumentsTab,
+  documents: SourceDocumentsTab,
+  review: ReviewDocument,
   items: ItemsTab,
   ai: AgentsTab,
   versions: VersionsTab,
@@ -82,7 +84,7 @@ function Workspace() {
     const blocked = askedStage !== undefined && locked(askedStage);
     const view = blocked ? (byQuestions(askedStage) ? 'discovery' : STAGE_VIEW[req.stage] ?? 'intake') : asked;
     const stage = viewStage(view);
-    const label = stage ? STAGE_LABELS[stage] : MORE_VIEWS.find(([k]) => k === view)?.[1];
+    const label = stage ? STAGE_LABELS[stage] : view === 'review' ? 'Review document' : MORE_VIEWS.find(([k]) => k === view)?.[1];
     return { askedStage, locked, why, blocked, view, stage, label: label ?? '' };
   };
   const resolved = state.data ? resolve(state.data) : undefined;

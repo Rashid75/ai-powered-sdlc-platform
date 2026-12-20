@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -82,9 +82,12 @@ def upload(
     name = SAFE_NAME.sub("_", filename.replace("\\", "/").split("/")[-1])[:200] or "document"
     content_type = extract.sniff(data, name)
     digest = hashlib.sha256(data).hexdigest()
-    if session.scalar(
+    same = session.scalar(
         select(Document).where(Document.requirement_id == req.id, Document.sha256 == digest)
-    ):
+    )
+    if same is not None:
+        if same.status == "failed":  # sending the file again is asking for another try
+            return retry(session, settings, actor, same.id)
         raise ConflictError("This document is already attached to the requirement")
     doc = Document(
         project_id=req.project_id,
@@ -114,6 +117,21 @@ def upload(
     return doc
 
 
+def retry(session: Session, settings: Settings, actor: Actor, document_id: UUID) -> Document:
+    """Read a stored file again after its first reading failed (e.g. the AI was unreachable)."""
+    doc = _visible_doc(session, actor, document_id)
+    identity.require(session, actor, Permission.REQUIREMENT_EDIT, doc.project_id)
+    requirements.ensure_editable(session, doc.requirement_id)
+    if doc.status != "failed":
+        raise BusinessRuleError("Only a document that could not be read can be read again")
+    blob = session.get(DocumentBlob, doc.id)
+    if blob is None:
+        raise NotFoundError("The stored file was not found")
+    doc.error, doc.updated_by = None, actor.id
+    _extract(session, settings, actor, doc, blob.data)
+    return doc
+
+
 def _extract(
     session: Session, settings: Settings, actor: Actor, doc: Document, data: bytes
 ) -> None:
@@ -138,6 +156,10 @@ def _extract(
         rows = ExtractionOutput.model_validate(result.output).statements
     except AppError as exc:
         doc.status, doc.error = "failed", exc.message
+        session.flush()
+        return
+    except ValidationError:
+        doc.status, doc.error = "failed", "The AI returned an answer in the wrong format"
         session.flush()
         return
     allowed = {

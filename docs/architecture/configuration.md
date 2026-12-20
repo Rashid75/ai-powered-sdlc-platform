@@ -8,7 +8,7 @@ See [ADR-0003](../adr/0003-configuration-and-secrets.md) for the decision record
 |---|---|---|---|
 | Static application config | Environment variables, validated at startup by a typed `pydantic-settings` class | `APP_ENV`, `LOG_LEVEL`, `DATABASE_URL` | 1.3 |
 | Local development values | `.env` (git-ignored), from a committed `.env.example` with no real values | — | 1.3 |
-| Secrets | Local: environment variables. Deployed: an **in-region** secrets manager | DB password, AI provider keys, Jira token, IdP client secret | 1.3 / 8.4 |
+| Secrets | Local: environment variables. Deployed: an **in-region** secrets manager | DB password, AI provider keys, IdP client secret | 1.3 / 8.4 |
 | Runtime business config | Database (owning module), changed through the API with audit | Templates, AI authority, model routing, limits, pricing | 2.5 / 4.x |
 | Frontend config | Public `VITE_*` values only | `VITE_API_BASE_URL` | 1.2 |
 
@@ -33,5 +33,5 @@ manager and are reachable only by `ai_providers`.
 ## Data residency
 
 Secrets managers, databases, logs and backups must be hosted in a region approved for the data
-they hold. Any configuration that sends data to an external provider (AI, Jira cloud, email) must
+they hold. Any configuration that sends data to an external provider (AI, a delivery tool, email) must
 be reviewed against the data classification and cross-border rules before it is enabled.

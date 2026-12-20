@@ -1,8 +1,9 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { endpoints } from '../shared/api/endpoints';
+import { ApiError } from '../shared/api/errors';
 import type { Me, Project, Requirement, Template } from '../shared/api/types';
 import { renderApp } from './renderApp';
 
@@ -59,7 +60,7 @@ describe('New requirement page', () => {
     expect(radios[0]).toHaveAccessibleName('Free text');
     expect(radios[0]).toHaveAttribute('aria-checked', 'true');
     expect(within(methods).getByRole('radio', { name: 'Form' })).toBeEnabled();
-    for (const name of ['Upload document', 'Import from Jira', 'Meeting notes']) {
+    for (const name of ['Import from a tool', 'Meeting notes']) {
       expect(within(methods).getByRole('radio', { name: `${name} (later phase)` })).toBeDisabled();
     }
   });
@@ -114,32 +115,106 @@ describe('New requirement page', () => {
     }));
    }, 15000);
 
-  it('submits for AI analysis: creates, uploads attachments, then runs the analyst', async () => {
-    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.create', 'requirement.analyze']);
+  const REQ = {
+    id: 'r-new', project_id: 'p1', key: 'REQ-1', title: 'T', stage: 'intake', status: 'draft',
+    current_version_label: '0.1', is_locked: false,
+  } as Requirement;
+  const doc = (over: object) => ({
+    id: 'd1', filename: 'brd.md', size_bytes: 10, status: 'extracted', page_count: null, error: null,
+    pending: 2, accepted: 0, created_at: '2026-12-20T00:00:00Z', ...over,
+  });
+  const statement = (id: string, text: string) => ({
+    id, seq: 1, text, page: null, section: 'Rules', suggested_type: 'business_rule', confidence: 0.9, status: 'pending',
+  });
+  function mockAnalysis() {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.create', 'requirement.edit', 'requirement.analyze']);
     vi.spyOn(endpoints, 'createRequirement').mockResolvedValue({ id: 'r-new' } as Requirement);
-    const upload = vi.spyOn(endpoints, 'uploadDocument').mockResolvedValue({} as never);
-    const run = vi.spyOn(endpoints, 'runAgent').mockResolvedValue({ id: 'run-1', status: 'queued' } as never);
-    const poll = vi.spyOn(endpoints, 'agentRun')
-      .mockResolvedValueOnce({ id: 'run-1', status: 'running' } as never)
-      .mockResolvedValue({ id: 'run-1', status: 'succeeded' } as never);
-    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ id: 'r-new', project_id: 'p1', key: 'REQ-1', title: 'T', stage: 'ai_analysis', status: 'draft', current_version_label: '0.1', is_locked: false } as Requirement);
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue(REQ);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([]);
     vi.spyOn(endpoints, 'analysis').mockResolvedValue({
       run: null, profile: { type: 'Payment / payroll workflow', impact: null, impact_reason: null, systems: [], similar: [] },
       findings: [], questions: { drafts: 0, mandatory: 0, optional: 0, sections: [] },
     });
+    return vi.spyOn(endpoints, 'runAgent').mockResolvedValue({ id: 'run-1', status: 'queued' } as never);
+  }
+
+  it('without a document: creates, runs the analyst and lands on its result', async () => {
+    const run = mockAnalysis();
+    vi.spyOn(endpoints, 'documents').mockResolvedValue([]);
+    const poll = vi.spyOn(endpoints, 'agentRun')
+      .mockResolvedValueOnce({ id: 'run-1', status: 'running' } as never)
+      .mockResolvedValue({ id: 'run-1', status: 'succeeded' } as never);
     const user = userEvent.setup();
     renderApp('/requirements/new?project=p1');
     await fill(user);
-
-    const file = new File(['# BRD'], 'brd.md', { type: 'text/markdown' });
-    await user.upload(screen.getByLabelText('Supporting files'), file);
-    expect(screen.getByText('brd.md · attached')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Submit for AI analysis' }));
-    expect(upload).toHaveBeenCalledWith('r-new', file);
     expect(run).toHaveBeenCalledWith('r-new', 'requirement_analyst');
     // It waits for the run to finish, then lands on the AI analysis screen (no workspace tabs).
     expect(await screen.findByText(/has not run on this requirement yet/, {}, { timeout: 4000 })).toBeInTheDocument();
     expect(poll).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole('tab', { name: 'Documents' })).not.toBeInTheDocument();
   }, 30000);
+
+  it('with a document (free text): reviews its statements first, then accepts the ticked ones and analyses', async () => {
+    const run = mockAnalysis();
+    const upload = vi.spyOn(endpoints, 'uploadDocument').mockResolvedValue(doc({}));
+    vi.spyOn(endpoints, 'documents').mockResolvedValue([doc({})]);
+    vi.spyOn(endpoints, 'statements').mockResolvedValue([statement('s1', 'Two people approve.'), statement('s2', 'The team met in March.')]);
+    const accept = vi.spyOn(endpoints, 'acceptStatements').mockResolvedValue({ accepted: 1 });
+    vi.spyOn(endpoints, 'agentRun').mockResolvedValue({ id: 'run-1', status: 'succeeded' } as never);
+    const user = userEvent.setup();
+    const { router } = renderApp('/requirements/new?project=p1');
+    await user.type(await screen.findByRole('textbox', { name: 'Describe the requirement in your own words' }), 'Corporate users set up standing orders so supplier payments go out monthly.');
+    const file = new File(['# BRD'], 'brd.md', { type: 'text/markdown' });
+    await user.upload(screen.getByLabelText('Supporting files'), file);
+    expect(screen.getByText('brd.md · attached')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next: review document' }));
+
+    expect(await screen.findByRole('heading', { name: 'Review your document' })).toBeInTheDocument();
+    expect(upload).toHaveBeenCalledWith('r-new', file);
+    expect(run).not.toHaveBeenCalled(); // nothing is analysed before the statements are chosen
+    expect(await screen.findByText('2 of 2 selected')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Use: The team met in March.' }));
+    expect(screen.getByText('1 of 2 selected')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Accept and run AI analysis' }));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=analysis'));
+    expect(accept).toHaveBeenCalledWith('d1', ['s1']);
+    expect(run).toHaveBeenCalledWith('r-new', 'requirement_analyst');
+  }, 30000);
+
+  it('a document that could not be read says why and can be tried again', async () => {
+    mockAnalysis();
+    vi.spyOn(endpoints, 'documents')
+      .mockResolvedValueOnce([doc({ status: 'failed', error: 'The AI provider could not be reached', pending: 0 })])
+      .mockResolvedValue([doc({})]);
+    vi.spyOn(endpoints, 'statements').mockResolvedValue([statement('s1', 'Two people approve.')]);
+    const retry = vi.spyOn(endpoints, 'retryDocument').mockResolvedValue(doc({}));
+    const user = userEvent.setup();
+    renderApp('/requirements/r-new?tab=review');
+    expect(await screen.findByText(/could not be reached/)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(retry).toHaveBeenCalledWith('d1');
+    expect(await screen.findByText('Two people approve.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  }, 30000);
+
+  it('a refused upload is reported, not hidden', async () => {
+    mockAnalysis();
+    vi.spyOn(endpoints, 'documents').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'uploadDocument').mockRejectedValue(new ApiError(422, 'validation_error', 'The PDF could not be read', null, null));
+    const user = userEvent.setup();
+    renderApp('/requirements/new?project=p1');
+    await fill(user);
+    await user.upload(screen.getByLabelText('Supporting files'), new File(['x'], 'bad.pdf', { type: 'application/pdf' }));
+    await user.click(screen.getByRole('button', { name: 'Next: review document' }));
+    expect(await screen.findByText('bad.pdf was not uploaded. The PDF could not be read')).toBeInTheDocument();
+  }, 30000);
+
+  it('warns on AI analysis when document statements are still waiting', async () => {
+    mockAnalysis();
+    vi.spyOn(endpoints, 'documents').mockResolvedValue([doc({})]);
+    renderApp('/requirements/r-new?tab=analysis');
+    expect(await screen.findByText(/2 document statements are not accepted yet/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Review them' })).toHaveAttribute('href', '/requirements/r-new?tab=review');
+  });
 });

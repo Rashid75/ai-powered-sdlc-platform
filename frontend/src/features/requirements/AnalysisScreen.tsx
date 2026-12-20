@@ -187,6 +187,18 @@ function DraftQuestions({ view, req, can, onChanged, onAdded }: { view: Analysis
   );
 }
 
+/** Before the first run: document statements nobody has accepted would be left out silently. */
+function PendingStatements({ reqId }: { reqId: string }) {
+  const docs = useApi(() => endpoints.documents(reqId), reqId);
+  const pending = (docs.data ?? []).reduce((n, d) => n + d.pending, 0);
+  if (pending === 0) return null;
+  return (
+    <Alert severity="info" action={<Button color="inherit" size="small" component={RouterLink} to="?tab=review">Review them</Button>}>
+      {pending} document {pending === 1 ? 'statement is' : 'statements are'} not accepted yet, so the analysis will not use {pending === 1 ? 'it' : 'them'}.
+    </Alert>
+  );
+}
+
 /** Stage 2 screen: the latest Requirement Analyst result, its findings in four groups and what to
  * do next. It polls while a run is queued or running so the user lands here and sees it finish. */
 export function AnalysisScreen(props: TabProps) {
@@ -217,6 +229,7 @@ export function AnalysisScreen(props: TabProps) {
             <Card><CardContent>
               <Stack spacing={1.5} sx={{ alignItems: 'flex-start' }}>
                 <Typography>The Requirement Analyst has not run on this requirement yet.</Typography>
+                {!req.is_locked && <PendingStatements reqId={req.id} />}
                 {can('requirement.analyze') && !req.is_locked && (
                   <Button variant="contained" disabled={action.busy}
                     onClick={() => void action.run(() => endpoints.runAgent(req.id, 'requirement_analyst'), refresh)}>

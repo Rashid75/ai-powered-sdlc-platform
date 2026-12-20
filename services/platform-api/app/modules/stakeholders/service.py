@@ -45,6 +45,7 @@ from app.modules.stakeholders.schemas import (
     ConflictIn,
     DecisionIn,
     FinalAnswerAI,
+    FollowUpIn,
     QuestionCreate,
     QuestionUpdate,
 )
@@ -1267,6 +1268,78 @@ def create_conflict(session: Session, actor: Actor, req_id: UUID, data: Conflict
     return c
 
 
+def _open_conflict(session: Session, req: RequirementSummary, conflict_id: UUID) -> Conflict:
+    c = session.get(Conflict, conflict_id)
+    if c is None or c.requirement_id != req.id:
+        raise NotFoundError("Conflict not found")
+    if c.status != "open":
+        raise BusinessRuleError(f"This conflict is already {c.status}")
+    return c
+
+
+def dismiss_conflict(
+    session: Session, actor: Actor, req_id: UUID, conflict_id: UUID, reason: str
+) -> Conflict:
+    """Close a warning that does not matter, keeping the reason."""
+    req = _req(session, actor, req_id, Permission.DECISION_RECORD)
+    requirements.ensure_editable(session, req.id)
+    c = _open_conflict(session, req, conflict_id)
+    c.status, c.resolution_note, c.updated_by = "dismissed", reason, actor.id
+    session.flush()
+    _audit(
+        session,
+        actor,
+        req,
+        "conflict.dismissed",
+        "conflict",
+        c.id,
+        f"dismissed: {c.title}",
+        metadata={"reason": reason, "kind": c.kind, "origin": c.origin},
+    )
+    return c
+
+
+def ask_follow_up(
+    session: Session, actor: Actor, req_id: UUID, conflict_id: UUID, data: FollowUpIn
+) -> Conflict:
+    """Turn an undecided point into a question and send it. It must be confirmed like any other
+    question before the specification can be generated."""
+    req = _req(session, actor, req_id, Permission.STAKEHOLDER_MANAGE)
+    requirements.ensure_editable(session, req.id)
+    c = _open_conflict(session, req, conflict_id)
+    if c.kind != "undecided":
+        raise BusinessRuleError("Record a decision to settle conflicting answers")
+    _member(session, data.owner_id, req)
+    source = session.get(Question, c.question_ids[0]) if c.question_ids else None
+    q = _new_question(
+        session,
+        actor,
+        req,
+        text=data.text,
+        origin="ai" if data.text == c.suggested_question else "manual",
+        rationale=c.description,
+        section=source.section if source else None,
+        owner_id=data.owner_id,
+        mandatory=True,
+        agent_run_id=c.agent_run_id,
+    )
+    _send(session, actor, req, q)
+    c.status, c.follow_up_question_id, c.updated_by = "resolved", q.id, actor.id
+    c.resolution_note = f"Asked in {q.key}"
+    session.flush()
+    _audit(
+        session,
+        actor,
+        req,
+        "conflict.follow_up_sent",
+        "conflict",
+        c.id,
+        f"sent {q.key} to settle: {c.title}",
+        metadata={"question_id": str(q.id)},
+    )
+    return c
+
+
 def decisions(session: Session, req_id: UUID) -> list[Decision]:
     return list(
         session.scalars(
@@ -1279,11 +1352,9 @@ def record_decision(session: Session, actor: Actor, req_id: UUID, data: Decision
     req = _req(session, actor, req_id, Permission.DECISION_RECORD)
     conflict = None
     if data.conflict_id:
-        conflict = session.get(Conflict, data.conflict_id)
-        if conflict is None or conflict.requirement_id != req.id:
-            raise NotFoundError("Conflict not found")
-        if conflict.status == "resolved":
-            raise BusinessRuleError("This conflict is already resolved")
+        conflict = _open_conflict(session, req, data.conflict_id)
+        if conflict.kind != "conflict":
+            raise BusinessRuleError("Ask a follow-up question to settle an undecided point")
     number = next_number(session, Decision.number, Decision.requirement_id, req.id, "decision")
     d = Decision(
         requirement_id=req.id,

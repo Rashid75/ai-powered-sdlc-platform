@@ -74,6 +74,12 @@ export function IntakeScreen(props: TabProps) {
   const signoff = (reviews.data ?? []).find((r) => r.kind === 'signoff' && r.decision === 'approved');
   const classification = project.data?.data_classification;
 
+  // Statements nobody has decided on yet would be left out of the analysis, so they come first.
+  const toAnalysis = async () => {
+    const docs = req.stage === 'intake' && !req.is_locked ? await endpoints.documents(req.id).catch(() => []) : [];
+    setParams({ tab: docs.some((d) => d.pending > 0 || d.status === 'failed') ? 'review' : 'analysis' });
+  };
+
   const copy = () => {
     const text = [req.description, req.business_objective && `Business objective: ${req.business_objective}`].filter(Boolean).join('\n\n');
     void navigator.clipboard?.writeText(text).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 2000); });
@@ -127,7 +133,7 @@ export function IntakeScreen(props: TabProps) {
                   The analysis reads the description and accepted document statements. Its output is advisory until an analyst accepts it.
                 </Typography>
               </Box>
-              <Button variant="contained" size="large" endIcon={<ArrowForward />} onClick={() => setParams({ tab: 'analysis' })}
+              <Button variant="contained" size="large" endIcon={<ArrowForward />} onClick={() => void toAnalysis()}
                 sx={{ flexShrink: 0, px: 3, py: 1.4, borderRadius: 3 }}>
                 {req.stage === 'intake' ? 'Continue to AI analysis' : 'Go to AI analysis'}
               </Button>

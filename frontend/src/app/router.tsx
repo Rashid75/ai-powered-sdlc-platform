@@ -4,6 +4,7 @@ import { AiProvidersPage } from '../features/ai/AiProvidersPage';
 import { NewRequirementPage } from '../features/requirements/NewRequirementPage';
 import { RequirementPage } from '../features/requirements/RequirementPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { NotificationsPage } from '../pages/NotificationsPage';
 import { OverviewPage } from '../pages/OverviewPage';
 import { ProjectPage } from '../pages/ProjectPage';
 import { ProjectsPage } from '../pages/ProjectsPage';
@@ -23,6 +24,8 @@ export const routes: RouteObject[] = [
       { path: 'requirements/new', element: <NewRequirementPage /> },
       { path: 'requirements/:requirementId', element: <RequirementPage /> },
       { path: 'tasks', element: <TasksPage /> },
+      // Opened from the bell in the top bar, not from the sidebar.
+      { path: 'notifications', element: <NotificationsPage /> },
       { path: 'templates', element: <TemplatesPage /> },
       { path: 'admin/ai', element: <AiProvidersPage /> },
       { path: '*', element: <NotFoundPage /> },

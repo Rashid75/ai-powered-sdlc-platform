@@ -43,3 +43,11 @@ prompts to maintain, evaluation work, model calls and cost.
   effort before we know where quality problems actually occur.
 - **LLM-based orchestrator:** flexible, but non-deterministic routing is hard to audit and test in
   a regulated environment.
+
+## Update 2026-12-20
+
+The Answer Checker replaces the Stakeholder Analyst. Template rules already choose stakeholders
+(predictably, at no cost), so the agent now does only what rules cannot: it compares the confirmed
+answers and warns about contradictions and decisions left open. Its warnings never block approval;
+a person settles or dismisses each one with a reason. The template flag `suggest_stakeholders`
+stays in stored templates but no agent uses it.

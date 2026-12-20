@@ -62,9 +62,9 @@ No AI step approves, confirms or signs anything.
 
 | Where | What the user sees | How to proceed without it |
 |---|---|---|
-| New requirement: Import from Jira | Card shown, "Not enabled yet" | Use the form |
-| Baseline: Jira sync | Panel "Jira not connected — added in a later phase" | Handoff does not need Jira |
-| Handoff: Jira links in package | Line marked "Not connected" | Not required for completeness |
+| New requirement: Import from a tool | Card shown, "Not enabled yet" | Use the form |
+| Handoff: Delivery tool | Panel "Delivery tool", not connected | Handoff does not need it |
+| Handoff: delivery tool line in package | Line marked "Not connected" | Not required for completeness |
 | Discovery: Schedule workshop | Button disabled, "Coming later" | Answer questions in the app |
 | Reminders "by email and Teams" | Sent as in-app notifications | In-app notifications and My tasks |
 
@@ -158,7 +158,8 @@ Matches the supplied Intake design. The sidebar is unchanged.
 
 ## Free-text intake (added 2026-12-17)
 
-- **Free text** is now the first intake method and is selected by default; **Form** is the second. Upload document, Import from Jira and Meeting notes stay disabled ("Later phase"). `?method=form` opens the form directly.
+- **Free text** is now the first intake method and is selected by default; **Form** is the second. Import from a tool and Meeting notes stay disabled ("Later phase"). `?method=form` opens the form directly.
+- **Documents are attached here** (added 2026-12-20), in both Free text and Form; the separate "Upload document" card was removed. With a file attached the main button is **Next: review document**. It opens `?tab=review`: every statement found is ticked, and **Accept and run AI analysis** accepts the ticked ones and starts the analysis. Unticked statements stay pending in Source documents and are not analysed. A failed reading shows its reason and **Try again**. Source documents (More menu) is for adding files later and for looking back. Intake leads to the same review, and AI analysis warns, while statements are still waiting before the first run.
 - Screen (mock 03): a dummy-data warning, an optional title (left empty, the first sentence becomes the title, shortened to 80 characters), priority, a free-text description with a character count, and "Add more detail" chips (Who uses it, Approval rules, Limits, Why it matters, If something fails). Each chip adds a prompt line to the text.
 - **Description check:** shows who / what / why / rules as "Found" or "AI will ask", updated as you type.
 - **Requirement type is suggested, not asked for:** "Looks like: Payment / payroll workflow" with a **Change** link. The type is still needed, because it picks the template (mandatory sections, question bank, sign-off roles). The AI analysis then confirms it.
@@ -172,7 +173,7 @@ Why: an administrator account that could edit a provider's address could otherwi
 | Control | Where it is enforced |
 |---|---|
 | **A key is only sent to hosts the deployment allows.** `APP_SECRET_HOSTS_<REF>` (comma-separated host names) is set next to `APP_SECRET_<REF>` by whoever runs the deployment, never through the app. The key is released only for an `https` address on port 443 with no user name or password, whose host is on that list. | `app/shared/secrets.py` (`resolve_for`), used by AI calls and Jira |
-| **AI keys have their own names.** AI providers must use `AI_<NAME>`; Jira may not use an `AI_` name. So one integration cannot pick up another's key. | `ai_providers/schemas.py`, `integrations/schemas.py` |
+| **AI keys have their own names.** AI providers must use `AI_<NAME>`. So one integration cannot pick up another's key. | `ai_providers/schemas.py` |
 | **Anthropic providers have no editable address.** Calls always go to `https://api.anthropic.com`, and a `base_url` is refused. Gateway calls never follow redirects. | `ai_providers/adapters.py`, `admin.py` |
 | **MFA for every change.** Changing or approving AI settings needs `ai.configure` and an MFA sign-in. Reading them does not need MFA. | `ai_providers/admin.py` |
 | **Four-eyes approval.** Switching on an external provider, routing a task to an external model and allowing a model fallback become *change requests* (HTTP 202). They take effect only when a different administrator, with MFA, approves. Rejecting needs a reason. Only the requester can cancel. Other administrators get an in-app notification. | `admin.py`, `api.py` (`/admin/ai/changes`, `/approve`, `/reject`, `/cancel`) |
@@ -194,7 +195,7 @@ Why: an administrator account that could edit a provider's address could otherwi
 
 ## Not implemented (placeholders only)
 
-- Jira import, Jira sync and Jira links (panel and package line say "Not connected").
+- A delivery tool (Jira was removed on 2026-12-20; the panel and package line say "Not connected").
 - Schedule workshop / Escalate to workshop (disabled, "Coming in a later phase").
 - Email and Teams delivery of questions and reminders (in-app notifications only).
 - Attach evidence on an answer, Export PDF (Markdown export works).

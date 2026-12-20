@@ -23,6 +23,7 @@ class Task(BaseModel):
     title: str
     requirement_id: UUID
     requirement_key: str
+    requirement_title: str
     link: str
     due_date: date | None = None
 
@@ -78,6 +79,7 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     kind="review",
                     requirement_id=req.id,
                     requirement_key=req.key,
+                    requirement_title=req.title,
                     title=f"Review {req.key} v{r.version_label} as {role}",
                     link=f"/requirements/{req.id}?tab=validate",
                 )
@@ -86,6 +88,7 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     kind="sign_off",
                     requirement_id=req.id,
                     requirement_key=req.key,
+                    requirement_title=req.title,
                     title=f"Sign off {req.key} v{r.version_label} as {role}",
                     link=f"/requirements/{req.id}?tab=approve",
                 )
@@ -98,6 +101,7 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     kind="answer_question",
                     requirement_id=req.id,
                     requirement_key=req.key,
+                    requirement_title=req.title,
                     title=f"{q.key}: {q.text[:140]}",
                     due_date=q.due_date,
                     link=f"/requirements/{req.id}?tab=questions",
@@ -110,6 +114,7 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     kind="fix_changes",
                     requirement_id=req.id,
                     requirement_key=req.key,
+                    requirement_title=req.title,
                     title=f"{req.key}: changes requested by a reviewer",
                     link=f"/requirements/{req.id}?tab=approval",
                 )
@@ -121,6 +126,7 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     kind="review_drafts",
                     requirement_id=req.id,
                     requirement_key=req.key,
+                    requirement_title=req.title,
                     title=f"{req.key}: {drafts} AI-drafted questions to review",
                     link=f"/requirements/{req.id}?tab=questions",
                 )
@@ -136,6 +142,7 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     kind="confirm_items",
                     requirement_id=req.id,
                     requirement_key=req.key,
+                    requirement_title=req.title,
                     title=f"{req.key}: {pending} items awaiting confirmation",
                     link=f"/requirements/{req.id}?tab=items",
                 )

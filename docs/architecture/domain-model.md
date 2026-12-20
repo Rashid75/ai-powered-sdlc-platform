@@ -10,7 +10,7 @@ designed in the phases that build them (from 2.3). This document keeps those pha
 | Project | A delivery context (e.g. *Corporate Banking Portal*) with members and releases | `projects` |
 | Requirement | A business need tracked from intake to baseline (key e.g. REQ-014) | `requirements` |
 | Requirement item | A unit inside a requirement: business rule, user story, acceptance criterion, NFR, constraint, edge case, assumption | `requirements` |
-| Source reference | Where an item came from: document + section + page, question, decision, Jira issue, or manual entry | `requirements` (refs to `documents`, `stakeholders`, `integrations`) |
+| Source reference | Where an item came from: document + section + page, question, decision, or manual entry | `requirements` (refs to `documents`, `stakeholders`) |
 | Version / baseline | Snapshot of a requirement and its items; an approved version is a locked baseline | `requirements` |
 | Template | Versioned policy for a requirement type | `policies` |
 | Stakeholder assignment | A person in a role with a responsibility (input / review / approve) and due date | `stakeholders` |
@@ -58,7 +58,7 @@ questions answered, required reviews approved, no unconfirmed AI drafts, quality
 minimum, every story has acceptance criteria, trace links complete.
 
 ### R6 — One requirement, no duplicates
-An external issue (e.g. a Jira story) can be linked to at most one requirement item. Sync is
+When a delivery tool is added, an external issue can be linked to at most one requirement item. Sync is
 idempotent and partial failures are retryable.
 
 ### R7 — Attribution and audit everywhere

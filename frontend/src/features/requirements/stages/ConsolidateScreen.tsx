@@ -1,32 +1,26 @@
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Card from '@mui/material/Card';
-import CardContent from '@mui/material/CardContent';
 import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
-import FormControlLabel from '@mui/material/FormControlLabel';
 import Grid from '@mui/material/Grid';
 import LinearProgress from '@mui/material/LinearProgress';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
-import Radio from '@mui/material/Radio';
-import RadioGroup from '@mui/material/RadioGroup';
 import Stack from '@mui/material/Stack';
-import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { endpoints } from '../../../shared/api/endpoints';
-import { ApiError } from '../../../shared/api/errors';
-import type { Conflict, Decision, Item, Member, Question } from '../../../shared/api/types';
+import type { AgentRun, Conflict, Decision, Item, Member, Question } from '../../../shared/api/types';
 import { useApi } from '../../../shared/api/useApi';
 import { ActionError, Empty, Loadable, Section } from '../../../shared/ui/common';
 import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
-import { advanceTo, type TabProps } from '../shared';
-import { ComingLater, StageFooter } from './parts';
+import { advanceTo, runAgentToEnd, type TabProps } from '../shared';
+import { AnswerCheck } from './AnswerCheck';
+import { StageFooter } from './parts';
 
 interface Data {
   questions: Question[];
@@ -34,67 +28,7 @@ interface Data {
   decisions: Decision[];
   items: Item[];
   members: Member[];
-}
-
-/** Mock 12: two (or more) stakeholder positions; a person records the decision and why. */
-function ConflictCard({ conflict, index, total, names, req, canDecide, onDone }: {
-  conflict: Conflict; index: number; total: number; names: Record<string, string>;
-  req: TabProps['req']; canDecide: boolean; onDone: () => void;
-}) {
-  const [choice, setChoice] = useState('');
-  const [rationale, setRationale] = useState('');
-  const action = useAction();
-  const chosen = conflict.positions[Number(choice)];
-  return (
-    <Card variant="outlined">
-      <CardContent>
-        <Typography variant="overline">Conflict {index + 1} of {total}</Typography>
-        <Typography variant="h3" component="h3" gutterBottom>{conflict.title}</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{conflict.description}</Typography>
-        <Grid container spacing={1.5}>
-          {conflict.positions.map((p, i) => (
-            <Grid key={`${p.user_id}-${i}`} size={{ xs: 12, md: 6 }}>
-              <Card variant="outlined" sx={{ bgcolor: '#F8FAFC', height: '100%' }}>
-                <CardContent>
-                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{names[p.user_id] ?? 'Stakeholder'}</Typography>
-                  <Typography variant="body2">{p.position}</Typography>
-                </CardContent>
-              </Card>
-            </Grid>
-          ))}
-        </Grid>
-        {canDecide && (
-          <Stack spacing={1} sx={{ mt: 2 }}>
-            <RadioGroup value={choice} onChange={(e) => setChoice(e.target.value)} aria-label="Resolution">
-              {conflict.positions.map((p, i) => (
-                <FormControlLabel key={i} value={String(i)} control={<Radio />}
-                  label={`Use ${names[p.user_id] ?? 'this'} answer`} />
-              ))}
-            </RadioGroup>
-            <Typography variant="caption" color="text.secondary">
-              Escalating to a workshop comes later with calendar integration; record the decision here meanwhile.
-            </Typography>
-            <TextField size="small" label="Rationale (kept in the decision log)" value={rationale}
-              onChange={(e) => setRationale(e.target.value)} multiline minRows={2} />
-            <ActionError error={action.error} />
-            <Stack direction="row" spacing={1}>
-              <ComingLater label="Escalate to workshop" />
-              <Button variant="contained" sx={{ ml: 'auto' }} disabled={action.busy || !chosen || rationale.trim().length < 3}
-                onClick={() => chosen && void action.run(() => endpoints.recordDecision(req.id, {
-                  title: conflict.title.slice(0, 200),
-                  decision: chosen.position,
-                  rationale: rationale.trim(),
-                  conflict_id: conflict.id,
-                  question_ids: conflict.question_ids,
-                }), onDone)}>
-                Record decision
-              </Button>
-            </Stack>
-          </Stack>
-        )}
-      </CardContent>
-    </Card>
-  );
+  runs: AgentRun[];
 }
 
 function Consolidated({ data, onAsk }: { data: Data; onAsk: (q: Question) => void }) {
@@ -105,7 +39,7 @@ function Consolidated({ data, onAsk }: { data: Data; onAsk: (q: Question) => voi
     ...confirmed.map((q) => {
       const a = q.answers.find((x) => x.is_accepted) ?? q.answers[0];
       return { key: q.key, kind: 'Confirmed', color: 'success' as const,
-        text: `${q.text} → ${a?.selected_option ? `${a.selected_option}. ` : ''}${a?.body ?? ''}`,
+        text: `${q.text} → ${q.final_answer ?? `${a?.selected_option ? `${a.selected_option}. ` : ''}${a?.body ?? ''}`}`,
         source: a?.author_name ?? q.owner_name ?? '' };
     }),
     ...data.decisions.map((d) => ({ key: d.key, kind: 'Decision', color: 'info' as const,
@@ -166,8 +100,8 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
   const { req, can, onChanged } = props;
   const navigate = useNavigate();
   const action = useAction();
-  const names = Object.fromEntries(data.members.map((m) => [m.user_id, m.display_name]));
-  const openConflicts = data.conflicts.filter((c) => c.status === 'open');
+  const open = data.conflicts.filter((c) => c.status === 'open');
+  const blocking = open.filter((c) => c.origin !== 'ai').length;
   const unresolved = data.questions.filter((q) => ['open', 'answered'].includes(q.status)).length;
   const editable = can('requirement.edit') && !req.is_locked && !['in_review', 'approved', 'rejected'].includes(req.status);
   const [writing, setWriting] = useState(false);
@@ -184,30 +118,15 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
       setWriting(true);
       try {
         await advanceTo(req, 'generation', 'Consolidated; generating the specification', endpoints.move);
-        let run = await endpoints.runAgent(req.id, 'requirement_engineer');
-        while (['queued', 'running'].includes(run.status)) {
-          await new Promise((done) => window.setTimeout(done, 1500));
-          run = await endpoints.agentRun(run.id);
-        }
-        if (run.status !== 'succeeded') {
-          throw new ApiError(0, 'generation_failed', `Generating the specification failed: ${run.error ?? 'no reason given'}`, null, null);
-        }
+        await runAgentToEnd(req.id, 'requirement_engineer', 'Generating the specification failed');
       } finally {
         setWriting(false);
       }
     }, () => { onChanged(); navigate('?tab=generate'); });
   return (
     <Stack spacing={2}>
-      {openConflicts.length > 0 && (
-        <Section title={`Conflicts to resolve · ${openConflicts.length}`}>
-          <Stack spacing={2}>
-            {openConflicts.map((c, i) => (
-              <ConflictCard key={c.id} conflict={c} index={i} total={openConflicts.length} names={names} req={req}
-                canDecide={can('decision.record') && !req.is_locked} onDone={refresh} />
-            ))}
-          </Stack>
-        </Section>
-      )}
+      <AnswerCheck req={req} warnings={data.conflicts} questions={data.questions} members={data.members} runs={data.runs}
+        canRun={editable && can('requirement.analyze')} canAct={editable && can('decision.record')} onDone={refresh} />
       <Grid container spacing={2}>
         <Grid size={{ xs: 12, md: 8 }}>
           <Consolidated data={data} onAsk={(q) => navigate(`?tab=discovery&q=${q.id}`)} />
@@ -239,7 +158,10 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
         </Alert>
       )}
       <ActionError error={action.error} />
-      <StageFooter summary={openConflicts.length > 0 ? `${openConflicts.length} open conflict(s) block approval until decided.` : 'No open conflicts.'}>
+      <StageFooter summary={
+        blocking > 0 ? `${blocking} open conflict(s) block approval until decided.`
+          : open.length > 0 ? `${open.length} warning(s) about the answers not reviewed yet.`
+            : 'No open conflicts.'}>
         <Button onClick={() => navigate('?tab=discovery')}>Back to questions</Button>
         {editable && can('requirement.analyze') && (
           <Button variant="contained" disabled={action.busy} onClick={generated ? openSpec : generate}
@@ -257,11 +179,11 @@ export function ConsolidateScreen(props: TabProps) {
   const [tick, setTick] = useState(0);
   const id = props.req.id;
   const state = useApi(async (): Promise<Data> => {
-    const [questions, conflicts, decisions, items, members] = await Promise.all([
+    const [questions, conflicts, decisions, items, members, runs] = await Promise.all([
       endpoints.questions(id), endpoints.conflicts(id), endpoints.decisions(id), endpoints.items(id),
-      endpoints.members(props.req.project_id),
+      endpoints.members(props.req.project_id), endpoints.agentRuns(id),
     ]);
-    return { questions, conflicts, decisions, items, members };
+    return { questions, conflicts, decisions, items, members, runs };
   }, `${id}|${tick}`);
   return (
     <Loadable state={state}>

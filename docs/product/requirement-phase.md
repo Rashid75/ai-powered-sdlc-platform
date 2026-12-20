@@ -28,7 +28,7 @@ developers and QA can use.
 
 | # | Stage | Owner | What happens |
 |---|---|---|---|
-| 1 | Intake | PO / BA | Submit via form, free text, document upload, Jira import or meeting notes; record created |
+| 1 | Intake | PO / BA | Submit via form, free text, document upload, import from a tool or meeting notes; record created |
 | 2 | AI analysis | AI | Gaps, ambiguities, assumptions, scope questions; draft clarification questions |
 | 3 | Stakeholder identification | AI suggests, BA confirms | Who gives input, who approves, by when |
 | 4 | Elicitation / discovery | Humans | Answers, workshops, documents |
@@ -49,7 +49,7 @@ reviewers re-check if their items change.
 | Agent | Responsibility |
 |---|---|
 | Requirement Analyst | Reads the submission and sources; finds gaps, ambiguities and assumptions |
-| Stakeholder Analyst | Suggests who must contribute and what to ask each person |
+| Answer Checker | Compares the confirmed answers before generation; warns about contradictions and decisions nobody has made. People settle or dismiss each warning |
 | Requirement Engineer | Drafts stories, acceptance criteria, business rules, edge cases and NFRs |
 | Quality Checker | Scores completeness, clarity, consistency, testability, rule coverage, stakeholder validation, NFR coverage; never approves |
 
@@ -95,19 +95,22 @@ The platform suggests stakeholders by impact, driven by the requirement-type tem
 - *Beneficiary management* → PO, BA, Architect, QA, Security, Operations
 - *Payroll integration* → all of the above + Compliance, Banking Ops, external partners
 
-## Integrations: approve here, execute in Jira
+## Integrations: approve here, execute in a delivery tool
+
+> Jira was removed on 2026-12-20 and no replacement is chosen yet. This section describes the
+> intended pattern for whichever tool comes next.
 
 | Integration | Purpose | When |
 |---|---|---|
 | Document upload | Import BRDs and specs | MVP |
-| Jira | Import epics/issues; create approved epics and stories | MVP |
+| Delivery tool (to be chosen) | Import work items; create approved epics and stories | Later |
 | GitHub | Repository docs for technical context | Later |
 | Teams | Notifications, collaboration | Later |
 | Figma | Link requirements to designs | Later |
 | Confluence | Existing policies and specs | Later |
 
 **One requirement, no duplicates:** submitted in the platform → AI analyses, stakeholders add
-input → stakeholders approve → platform creates the Jira epic and stories → Jira IDs stored and
+input → stakeholders approve → platform creates the epic and stories in the tool → their IDs stored and
 linked → later phases read the approved baseline. An issue already linked to a requirement cannot
 be imported twice.
 
@@ -124,7 +127,7 @@ be imported twice.
 9. Quality checks
 10. Review and approval
 11. Version history
-12. Jira sync on approval
+12. Delivery tool sync on approval (later)
 
 **Deferred:** meeting transcription, advanced Figma integration, repo-wide impact analysis,
 greenfield app generation.

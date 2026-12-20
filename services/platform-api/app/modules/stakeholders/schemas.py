@@ -247,6 +247,7 @@ class ConflictOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    kind: str
     title: str
     description: str
     positions: list[dict[str, Any]]
@@ -254,7 +255,23 @@ class ConflictOut(BaseModel):
     status: str
     origin: str
     decision_id: UUID | None
+    suggested_question: str | None = None
+    follow_up_question_id: UUID | None = None
+    resolution_note: str | None = None
     created_at: datetime
+
+
+class DismissIn(_In):
+    """Why a warning does not matter (a false alarm, or agreed elsewhere). Kept and audited."""
+
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=2000)]
+
+
+class FollowUpIn(_In):
+    """The question that settles an undecided point, and who answers it. Sent straight away."""
+
+    text: Text
+    owner_id: UUID
 
 
 class DecisionIn(_In):

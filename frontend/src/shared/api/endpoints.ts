@@ -34,7 +34,6 @@ import type {
   Review,
   StakeholderOverview,
   Statement,
-  SyncJob,
   Task,
   Template,
   TraceRow,
@@ -49,6 +48,8 @@ const post = async <T>(url: string, body?: unknown) => (await api.post<T>(url, b
 const put = async <T>(url: string, body: unknown) => (await api.put<T>(url, body)).data;
 const patch = async <T>(url: string, body: unknown) => (await api.patch<T>(url, body)).data;
 
+export interface NotificationQuery { limit?: number; offset?: number; unread_only?: boolean }
+
 const r = (id: string) => `/requirements/${id}`;
 
 export const endpoints = {
@@ -56,8 +57,8 @@ export const endpoints = {
   me: () => get<Me>('/me'),
   dashboard: () => get<Dashboard>('/dashboard'),
   tasks: () => get<{ total: number; items: Task[] }>('/me/tasks'),
-  notifications: () =>
-    get<Page<Notification> & { unread: number }>('/me/notifications', { limit: 20 }),
+  notifications: (query: NotificationQuery = {}) =>
+    get<Page<Notification> & { unread: number }>('/me/notifications', { limit: 20, ...query }),
   readNotification: (id: string) => post(`/me/notifications/${id}/read`),
   readAllNotifications: () => post('/me/notifications/read-all'),
 
@@ -142,6 +143,10 @@ export const endpoints = {
     post<Question>(`${r(id)}/questions/${qid}/reopen`, { reason }),
   conflicts: (id: string) => get<Conflict[]>(`${r(id)}/conflicts`),
   createConflict: (id: string, body: Record<string, unknown>) => post<Conflict>(`${r(id)}/conflicts`, body),
+  dismissConflict: (id: string, conflictId: string, reason: string) =>
+    post<Conflict>(`${r(id)}/conflicts/${conflictId}/dismiss`, { reason }),
+  askFollowUp: (id: string, conflictId: string, body: { text: string; owner_id: string }) =>
+    post<Conflict>(`${r(id)}/conflicts/${conflictId}/follow-up`, body),
   decisions: (id: string) => get<Decision[]>(`${r(id)}/decisions`),
   recordDecision: (id: string, body: Record<string, unknown>) => post<Decision>(`${r(id)}/decisions`, body),
   comments: (id: string, entityType: string, entityId: string) =>
@@ -173,6 +178,8 @@ export const endpoints = {
     form.append('file', file);
     return post<DocumentInfo>(`${r(id)}/documents`, form);
   },
+  /** Read the stored file again after its first reading failed. */
+  retryDocument: (docId: string) => post<DocumentInfo>(`/documents/${docId}/retry`),
   statements: (docId: string) => get<Statement[]>(`/documents/${docId}/statements`),
   acceptStatements: (docId: string, ids: string[]) =>
     post<{ accepted: number }>(`/documents/${docId}/statements/accept`, { statement_ids: ids }),
@@ -203,9 +210,4 @@ export const endpoints = {
     post<ChangeRequest>(`${r(id)}/change-requests/${changeId}`, { done, resolution }),
   handoff: (id: string, notes?: string) => post(`${r(id)}/handoff`, { notes }),
   handoffs: (id: string) => get<Handoff[]>(`${r(id)}/handoffs`),
-
-  jiraSync: (id: string) => post<SyncJob>(`${r(id)}/jira-sync`),
-  jiraJobs: (id: string) => get<SyncJob[]>(`${r(id)}/jira-sync`),
-  saveJira: (projectId: string, body: Record<string, unknown>) =>
-    put(`/projects/${projectId}/integrations/jira`, body),
 };

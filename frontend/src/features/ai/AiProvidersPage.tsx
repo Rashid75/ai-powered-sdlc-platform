@@ -1,5 +1,9 @@
+import CheckCircleOutlined from '@mui/icons-material/CheckCircleOutlined';
+import ErrorOutlineOutlined from '@mui/icons-material/ErrorOutlineOutlined';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Card from '@mui/material/Card';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
@@ -7,35 +11,45 @@ import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
+import LinearProgress from '@mui/material/LinearProgress';
+import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
+import Tab from '@mui/material/Tab';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
+import Tabs from '@mui/material/Tabs';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
 
 import { endpoints } from '../../shared/api/endpoints';
 import type { AIChangeRequest, AIModel, AIProvider, AIRoute } from '../../shared/api/types';
 import { useApi } from '../../shared/api/useApi';
-import { ActionError, Empty, Loadable, Section, StatusChip } from '../../shared/ui/common';
+import { ActionError, Empty, Loadable, PanelHeader, StatusChip } from '../../shared/ui/common';
+import { timeAgo } from '../../shared/ui/dates';
 import { humanize } from '../../shared/ui/format';
 import { useAction } from '../../shared/ui/useAction';
 import { RequireUser } from '../session/RequireUser';
 import { useSession } from '../session/useSession';
 
+const muted = { color: 'text.secondary' } as const;
+
 const TASKS: [string, string][] = [
   ['requirement_analysis', 'AI analysis: gaps, ambiguities, risks and questions'],
   ['answer_synthesis', 'Final answer: combine answers, replies and discussion into a draft'],
   ['answer_assist', 'Answer help: draft an assignee\'s answer from their notes'],
-  ['stakeholder_analysis', 'Stakeholder suggestions'],
+  ['answer_check', 'Answer check: contradictions and undecided points'],
   ['requirement_generation', 'Generate: user stories, NFRs, rules and edge cases'],
-  ['quality_check', 'Quality check'],
-  ['document_extraction', 'Reading uploaded documents'],
+  ['quality_check', 'Quality check: completeness, clarity and testability'],
+  ['document_extraction', 'Documents: read uploaded files'],
 ];
 const KINDS: [AIProvider['kind'], string][] = [
   ['anthropic', 'Anthropic (Claude)'],
@@ -44,6 +58,8 @@ const KINDS: [AIProvider['kind'], string][] = [
 ];
 const LEVELS = ['internal', 'confidential', 'restricted'] as const;
 const LOCAL = 'local_heuristic';
+/** Lines the first and last column up with the card's title bar. */
+const edge = { '& th:first-of-type, & td:first-of-type': { pl: 2.5 }, '& th:last-of-type, & td:last-of-type': { pr: 2.5 } } as const;
 
 const kindLabel = (kind: string) => KINDS.find(([k]) => k === kind)?.[1] ?? humanize(kind);
 
@@ -152,58 +168,73 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider?: AIProvider;
   );
 }
 
+/** One setting of a provider; `ok` false marks what still stops it from working. */
+function Setting({ label, ok, children }: { label: string; ok?: boolean; children: ReactNode }) {
+  return (
+    <div>
+      <Typography component="dt" variant="body2" sx={muted}>{label}</Typography>
+      <Typography component="dd" variant="body2" sx={{ m: 0, display: 'flex', gap: 0.75, alignItems: 'flex-start', overflowWrap: 'anywhere' }}>
+        {ok !== undefined && (ok
+          ? <CheckCircleOutlined aria-hidden color="success" sx={{ fontSize: 18, mt: 0.25 }} />
+          : <ErrorOutlineOutlined aria-hidden color="warning" sx={{ fontSize: 18, mt: 0.25 }} />)}
+        <span>{children}</span>
+      </Typography>
+    </div>
+  );
+}
+
 function Providers({ providers, pending, refresh, submit }: {
   providers: AIProvider[]; pending: AIChangeRequest[]; refresh: () => void; submit: Submit;
 }) {
   const [editing, setEditing] = useState<AIProvider | 'new' | null>(null);
   const action = useAction();
   return (
-    <Section title="Providers" action={<Button variant="outlined" onClick={() => setEditing('new')}>+ Add provider</Button>}>
-      <Table size="small" aria-label="Providers">
-        <TableHead>
-          <TableRow>
-            <TableCell>Provider</TableCell><TableCell>Data processed in</TableCell><TableCell>Highest data level</TableCell>
-            <TableCell>API key</TableCell><TableCell>Key may be sent to</TableCell><TableCell>Enabled</TableCell><TableCell />
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {providers.map((p) => (
-            <TableRow key={p.id}>
-              <TableCell>{p.name}<Typography variant="body2" color="text.secondary">{kindLabel(p.kind)}</Typography></TableCell>
-              <TableCell>{p.data_residency}</TableCell>
-              <TableCell>{humanize(p.max_classification)}</TableCell>
-              <TableCell>
-                {p.kind === LOCAL ? <Chip size="small" label="Not needed" />
-                  : p.secret_configured ? <Chip size="small" color="success" label={`APP_SECRET_${p.secret_ref ?? ''} set`} />
-                    : <Chip size="small" color="warning" label={`APP_SECRET_${p.secret_ref ?? ''} missing`} />}
-              </TableCell>
-              <TableCell>
-                {p.kind === LOCAL ? '—' : (
-                  <>
-                    <Chip size="small" color={p.host_allowed ? 'success' : 'warning'}
-                      label={p.host_allowed ? `${p.target_host ?? ''} allowed` : `${p.target_host ?? 'address'} not allowed`} />
-                    <Typography variant="caption" color="text.secondary" component="div">
-                      Server allows: {p.allowed_hosts.length ? p.allowed_hosts.join(', ') : 'no hosts'}
-                    </Typography>
-                  </>
-                )}
-              </TableCell>
-              <TableCell>
+    <Card>
+      <PanelHeader title="Providers" count={String(providers.length)}
+        action={<Button size="small" variant="outlined" onClick={() => setEditing('new')}>+ Add provider</Button>} />
+      <ActionError error={action.error} />
+      <List disablePadding aria-label="Providers">
+        {providers.map((p, i) => (
+          <ListItem key={p.id} divider={i < providers.length - 1} sx={{ display: 'block', px: 2.5, py: 2 }}>
+            <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Box sx={{ flexGrow: 1 }}>
+                <Typography sx={{ fontWeight: 600 }}>{p.name}</Typography>
+                <Typography variant="body2" sx={muted}>{kindLabel(p.kind)}</Typography>
+              </Box>
+              {pending.some((c) => c.target_id === p.id) && <Chip size="small" color="warning" variant="outlined" label="Pending approval" />}
+              <Button size="small" aria-label={`Edit ${p.name}`} onClick={() => setEditing(p)}>Edit</Button>
+              <FormControlLabel label={p.is_enabled ? 'On' : 'Off'} sx={{ m: 0, '& .MuiFormControlLabel-label': { minWidth: 24, fontSize: 14 } }} control={
                 <Switch checked={p.is_enabled} disabled={action.busy} slotProps={{ input: { 'aria-label': `Enable ${p.name}` } }}
                   onChange={(e) => void action.run(submit(() => endpoints.updateAiProvider(p.id, { is_enabled: e.target.checked })), refresh)} />
-                {pending.some((c) => c.target_id === p.id) && <Chip size="small" label="Pending approval" />}
-              </TableCell>
-              <TableCell align="right"><Button size="small" onClick={() => setEditing(p)}>Edit</Button></TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      <ActionError error={action.error} />
+              } />
+            </Stack>
+            <Box component="dl" sx={{ m: 0, mt: 1.5, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, 1fr)' } }}>
+              <Setting label="Data processed in">{p.data_residency}</Setting>
+              <Setting label="Highest data level">{humanize(p.max_classification)}</Setting>
+              {p.kind === LOCAL ? <Setting label="API key">Not needed</Setting> : (
+                <>
+                  <Setting label="API key" ok={p.secret_configured}>
+                    {`APP_SECRET_${p.secret_ref ?? ''} ${p.secret_configured ? 'set' : 'missing'}`}
+                  </Setting>
+                  <Setting label="Key may be sent to" ok={p.host_allowed}>
+                    {p.host_allowed ? `${p.target_host ?? ''} allowed` : `${p.target_host ?? 'address'} not allowed`}
+                    {!p.host_allowed && (
+                      <Typography component="span" variant="body2" sx={{ ...muted, display: 'block' }}>
+                        Server allows: {p.allowed_hosts.length ? p.allowed_hosts.join(', ') : 'no hosts'}
+                      </Typography>
+                    )}
+                  </Setting>
+                </>
+              )}
+            </Box>
+          </ListItem>
+        ))}
+      </List>
       {editing && (
         <ProviderDialog provider={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); refresh(); }} />
       )}
-    </Section>
+    </Card>
   );
 }
 
@@ -243,7 +274,7 @@ function ModelDialog({ providers, onClose, onSaved }: { providers: AIProvider[];
           <FormControlLabel
             control={<Checkbox checked={f.allow_refusal_fallback} onChange={(e) => setF({ ...f, allow_refusal_fallback: e.target.checked })} />}
             label="Allow the provider to retry a declined request on another of its models" />
-          <Typography variant="caption" color="text.secondary">
+          <Typography variant="caption" sx={muted}>
             Off by default: a fallback model is one more model processing your data, so a second administrator must approve it.
           </Typography>
           <ActionError error={action.error} />
@@ -272,32 +303,39 @@ function Models({ providers, models, refresh, submit }: {
   const action = useAction();
   const name = (id: string) => providers.find((p) => p.id === id)?.name ?? '—';
   return (
-    <Section title="Models" action={<Button variant="outlined" onClick={() => setAdding(true)}>+ Add model</Button>}>
-      <Table size="small" aria-label="Models">
-        <TableHead>
-          <TableRow>
-            <TableCell>Model</TableCell><TableCell>Provider</TableCell><TableCell>Effort</TableCell>
-            <TableCell align="right">USD / M tokens (in / out)</TableCell><TableCell>Enabled</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {models.map((m) => (
-            <TableRow key={m.id}>
-              <TableCell>{m.display_name}<Typography variant="body2" color="text.secondary">{m.model_id}</Typography></TableCell>
-              <TableCell>{name(m.provider_id)}</TableCell>
-              <TableCell>{m.effort ? humanize(m.effort) : 'Default'}</TableCell>
-              <TableCell align="right">{m.input_cost_per_mtok} / {m.output_cost_per_mtok}</TableCell>
-              <TableCell>
-                <Switch checked={m.is_enabled} disabled={action.busy} slotProps={{ input: { 'aria-label': `Enable ${m.display_name}` } }}
-                  onChange={(e) => void action.run(submit(() => endpoints.updateAiModel(m.id, { is_enabled: e.target.checked })), refresh)} />
-              </TableCell>
+    <Card>
+      <PanelHeader title="Models" count={String(models.length)}
+        action={<Button size="small" variant="outlined" onClick={() => setAdding(true)}>+ Add model</Button>} />
+      <TableContainer>
+        <Table size="small" aria-label="Models" sx={edge}>
+          <TableHead>
+            <TableRow>
+              <TableCell>Model</TableCell><TableCell>Provider</TableCell><TableCell>Effort</TableCell>
+              <TableCell align="right">USD per M tokens, in / out</TableCell><TableCell align="right">Enabled</TableCell>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHead>
+          <TableBody>
+            {models.map((m) => (
+              <TableRow key={m.id}>
+                <TableCell>
+                  <Typography variant="body2" sx={{ fontWeight: 600 }}>{m.display_name}</Typography>
+                  {m.model_id !== m.display_name && <Typography variant="body2" sx={muted}>{m.model_id}</Typography>}
+                </TableCell>
+                <TableCell>{name(m.provider_id)}</TableCell>
+                <TableCell>{m.effort ? humanize(m.effort) : 'Default'}</TableCell>
+                <TableCell align="right">{Number(m.input_cost_per_mtok)} / {Number(m.output_cost_per_mtok)}</TableCell>
+                <TableCell align="right">
+                  <Switch checked={m.is_enabled} disabled={action.busy} slotProps={{ input: { 'aria-label': `Enable ${m.display_name}` } }}
+                    onChange={(e) => void action.run(submit(() => endpoints.updateAiModel(m.id, { is_enabled: e.target.checked })), refresh)} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableContainer>
       <ActionError error={action.error} />
       {adding && <ModelDialog providers={providers} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); refresh(); }} />}
-    </Section>
+    </Card>
   );
 }
 
@@ -311,46 +349,53 @@ function Routing({ routes, providers, models, pending, refresh, submit }: {
   // Only models whose provider and model are both switched on can take a task.
   const usable = models.filter((m) => m.is_enabled && provider(m)?.is_enabled);
   return (
-    <Section title="Which model does each task">
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        A task with no model uses the local rules engine; it never falls back to an unapproved model. Each call is still
-        checked against the project's data classification, the input limit and the monthly budget. Sending a task to an external
-        model takes effect only after a second administrator approves it; moving it back to the local engine is immediate.
+    <Card>
+      <PanelHeader title="Which model does each task" />
+      <Typography variant="body2" sx={{ ...muted, px: 2.5, py: 1.5, maxWidth: 860 }}>
+        A task with no model uses the local rules engine. Sending a task to an external model takes effect only after a second
+        administrator approves it; moving it back is immediate. Every call is checked against the project's data
+        classification, the input limit and the monthly budget, and never falls back to an unapproved model.
       </Typography>
-      <Table size="small" aria-label="Task routing">
-        <TableHead>
-          <TableRow><TableCell>Task</TableCell><TableCell>Model</TableCell><TableCell>Highest data level</TableCell></TableRow>
-        </TableHead>
-        <TableBody>
-          {TASKS.map(([task, label]) => {
-            const route = routes.find((r) => r.task === task);
-            return (
-              <TableRow key={task}>
-                <TableCell>{label}</TableCell>
-                <TableCell sx={{ minWidth: 280 }}>
-                  <TextField select size="small" fullWidth value={route?.model_pk ?? ''} disabled={action.busy}
-                    slotProps={{ htmlInput: { 'aria-label': `Model for ${label}` } }}
-                    onChange={(e) => void action.run(submit(() => endpoints.setAiRoute(task, e.target.value)), refresh)}>
-                    {!route && <MenuItem value="">Local rules engine (default)</MenuItem>}
-                    {usable.map((m) => <MenuItem key={m.id} value={m.id}>{provider(m)?.name} · {m.display_name}</MenuItem>)}
-                    {route && !usable.some((m) => m.id === route.model_pk) && (
-                      <MenuItem value={route.model_pk} disabled>{route.provider_name} · {route.model_name} (switched off)</MenuItem>
+      <TableContainer>
+        <Table size="small" aria-label="Task routing" sx={edge}>
+          <TableHead>
+            <TableRow><TableCell>Task</TableCell><TableCell>Model</TableCell><TableCell>Highest data level</TableCell></TableRow>
+          </TableHead>
+          <TableBody>
+            {TASKS.map(([task, label]) => {
+              const route = routes.find((r) => r.task === task);
+              const [name, detail] = label.split(': ');
+              return (
+                <TableRow key={task}>
+                  <TableCell sx={{ minWidth: 240 }}>
+                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{name}</Typography>
+                    <Typography variant="body2" sx={muted}>{detail && detail.charAt(0).toUpperCase() + detail.slice(1)}</Typography>
+                  </TableCell>
+                  <TableCell sx={{ minWidth: 280 }}>
+                    <TextField select size="small" fullWidth value={route?.model_pk ?? ''} disabled={action.busy}
+                      slotProps={{ htmlInput: { 'aria-label': `Model for ${label}` } }}
+                      onChange={(e) => void action.run(submit(() => endpoints.setAiRoute(task, e.target.value)), refresh)}>
+                      {!route && <MenuItem value="">Local rules engine (default)</MenuItem>}
+                      {usable.map((m) => <MenuItem key={m.id} value={m.id}>{provider(m)?.name} · {m.display_name}</MenuItem>)}
+                      {route && !usable.some((m) => m.id === route.model_pk) && (
+                        <MenuItem value={route.model_pk} disabled>{route.provider_name} · {route.model_name} (switched off)</MenuItem>
+                      )}
+                    </TextField>
+                  </TableCell>
+                  <TableCell>
+                    {route ? humanize(route.max_classification) : 'Restricted (no data leaves)'}
+                    {pending.some((c) => c.action === 'route_task' && c.payload.task === task) && (
+                      <Chip size="small" color="warning" variant="outlined" label="Change pending approval" sx={{ ml: 1 }} />
                     )}
-                  </TextField>
-                </TableCell>
-                <TableCell>
-                  {route ? humanize(route.max_classification) : 'Restricted (no data leaves)'}
-                  {pending.some((c) => c.action === 'route_task' && c.payload.task === task) && (
-                    <Chip size="small" label="Change pending approval" sx={{ ml: 1 }} />
-                  )}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </TableContainer>
       <ActionError error={action.error} />
-    </Section>
+    </Card>
   );
 }
 
@@ -363,16 +408,12 @@ function Approvals({ changes, meId, canDecide, refresh }: {
   const [rejecting, setRejecting] = useState<AIChangeRequest | null>(null);
   const [note, setNote] = useState('');
   const pending = changes.filter((c) => c.status === 'pending');
-  const decided = changes.filter((c) => c.status !== 'pending').slice(0, 5);
-  const when = (iso: string) => new Date(iso).toLocaleString();
+  if (pending.length === 0) return null;
   return (
-    <Section title="Changes waiting for a second administrator">
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Switching on an external provider, sending a task to an external model, or letting a model fall back to another model
-        takes effect only when a different administrator, signed in with MFA, approves it.
-      </Typography>
-      {pending.length === 0 ? <Empty>Nothing is waiting for approval.</Empty> : (
-        <Table size="small" aria-label="Pending approvals">
+    <Card>
+      <PanelHeader title="Changes waiting for a second administrator" count={String(pending.length)} />
+      <TableContainer>
+        <Table size="small" aria-label="Pending approvals" sx={edge}>
           <TableHead>
             <TableRow><TableCell>Change</TableCell><TableCell>Asked by</TableCell><TableCell>When</TableCell><TableCell /></TableRow>
           </TableHead>
@@ -383,7 +424,7 @@ function Approvals({ changes, meId, canDecide, refresh }: {
                 <TableRow key={c.id}>
                   <TableCell>{c.summary}</TableCell>
                   <TableCell>{c.requested_by_name ?? '—'}{mine && ' (you)'}</TableCell>
-                  <TableCell>{when(c.created_at)}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }} title={new Date(c.created_at).toLocaleString()}>{timeAgo(c.created_at)}</TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                     {mine ? (
                       <>
@@ -405,24 +446,8 @@ function Approvals({ changes, meId, canDecide, refresh }: {
             })}
           </TableBody>
         </Table>
-      )}
+      </TableContainer>
       <ActionError error={action.error} />
-      {decided.length > 0 && (
-        <>
-          <Typography variant="subtitle2" sx={{ mt: 2, mb: 0.5 }}>Recent decisions</Typography>
-          <Table size="small" aria-label="Recent decisions">
-            <TableBody>
-              {decided.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>{c.summary}</TableCell>
-                  <TableCell><StatusChip value={c.status} /></TableCell>
-                  <TableCell>{c.decided_by_name ?? '—'}{c.decision_note ? ` · ${c.decision_note}` : ''}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </>
-      )}
       {rejecting && (
         <Dialog open onClose={() => setRejecting(null)} fullWidth maxWidth="sm">
           <DialogTitle>Reject change</DialogTitle>
@@ -439,11 +464,59 @@ function Approvals({ changes, meId, canDecide, refresh }: {
           </DialogActions>
         </Dialog>
       )}
-    </Section>
+    </Card>
+  );
+}
+
+function History({ changes }: { changes: AIChangeRequest[] }) {
+  const decided = changes.filter((c) => c.status !== 'pending');
+  return (
+    <Card>
+      <PanelHeader title="Approval history" count={decided.length ? String(decided.length) : undefined} />
+      <Typography variant="body2" sx={{ ...muted, px: 2.5, py: 1.5, maxWidth: 860 }}>
+        Switching on an external provider, sending a task to an external model, or letting a model fall back to another model
+        takes effect only when a different administrator, signed in with MFA, approves it.
+      </Typography>
+      {decided.length === 0 ? <Box sx={{ px: 2.5, pb: 1.5 }}><Empty>No decisions yet.</Empty></Box> : (
+        <TableContainer>
+          <Table size="small" aria-label="Approval history" sx={edge}>
+            <TableHead>
+              <TableRow>
+                <TableCell>Change</TableCell><TableCell>Asked by</TableCell><TableCell>Decision</TableCell>
+                <TableCell>Decided by</TableCell><TableCell>When</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {decided.map((c) => (
+                <TableRow key={c.id}>
+                  <TableCell>
+                    {c.summary}
+                    {c.decision_note && <Typography variant="body2" sx={muted}>Reason: {c.decision_note}</Typography>}
+                  </TableCell>
+                  <TableCell>{c.requested_by_name ?? '—'}</TableCell>
+                  <TableCell><StatusChip value={c.status} /></TableCell>
+                  <TableCell>{c.decided_by_name ?? '—'}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{timeAgo(c.decided_at ?? c.created_at)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+    </Card>
   );
 }
 
 // ---------------------------------------------------------------- usage
+
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <Typography component="dt" variant="body2" sx={muted}>{label}</Typography>
+      <Typography component="dd" sx={{ m: 0, fontWeight: 600, fontSize: 18 }}>{value}</Typography>
+    </div>
+  );
+}
 
 function Usage() {
   const [tick, setTick] = useState(0);
@@ -451,57 +524,89 @@ function Usage() {
   const [limit, setLimit] = useState('');
   const action = useAction();
   return (
-    <Section title="Usage this month">
+    <Card>
+      <PanelHeader title="Usage this month" />
       <Loadable state={usage}>
-        {(u) => (
-          <Stack spacing={1.5}>
-            <Typography>
-              <strong>{u.month_tokens.toLocaleString()}</strong> tokens sent to models
-              {u.monthly_token_limit !== null ? ` of ${u.monthly_token_limit.toLocaleString()} allowed` : ' · no monthly limit set'}
-            </Typography>
-            <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-              <TextField size="small" type="number" label="Monthly token limit (all projects)" value={limit}
-                onChange={(e) => setLimit(e.target.value)} />
-              <Button variant="outlined" disabled={limit === '' || action.busy}
-                onClick={() => void action.run(() => endpoints.setAiBudget(Number(limit)), () => { setLimit(''); setTick((t) => t + 1); })}>
-                Set limit
-              </Button>
-            </Stack>
-            <ActionError error={action.error} />
-            {u.rows.length === 0 ? <Empty>No AI calls this month.</Empty> : (
-              <Table size="small" aria-label="AI usage">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Task</TableCell><TableCell>Model</TableCell><TableCell align="right">Calls</TableCell>
-                    <TableCell align="right">Tokens in / out</TableCell><TableCell align="right">Cost USD</TableCell>
-                    <TableCell align="right">Blocked or failed</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {u.rows.map((r) => (
-                    <TableRow key={`${r.task}|${r.model_id}`}>
-                      <TableCell>{humanize(r.task)}</TableCell>
-                      <TableCell>{r.model_id}</TableCell>
-                      <TableCell align="right">{r.calls}</TableCell>
-                      <TableCell align="right">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</TableCell>
-                      <TableCell align="right">{r.cost_usd}</TableCell>
-                      <TableCell align="right">{r.blocked_or_failed}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </Stack>
-        )}
+        {(u) => {
+          const sum = (pick: (r: (typeof u.rows)[number]) => number) => u.rows.reduce((n, r) => n + pick(r), 0);
+          const used = u.monthly_token_limit ? Math.min(100, (u.month_tokens / u.monthly_token_limit) * 100) : null;
+          const rows = [...u.rows].sort((a, b) => b.input_tokens + b.output_tokens - a.input_tokens - a.output_tokens);
+          return (
+            <>
+              <Box sx={{ p: 2.5 }}>
+                <Box component="dl" sx={{ m: 0, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
+                  <Figure label="Tokens sent to models" value={u.month_tokens.toLocaleString()} />
+                  <Figure label="Calls" value={sum((r) => r.calls).toLocaleString()} />
+                  <Figure label="Blocked or failed" value={sum((r) => r.blocked_or_failed).toLocaleString()} />
+                  <Figure label="Cost" value={`$${sum((r) => Number(r.cost_usd)).toFixed(2)}`} />
+                </Box>
+                <Stack direction={{ xs: 'column', md: 'row' }} sx={{ mt: 2.5, gap: 2, alignItems: { md: 'center' } }}>
+                  <Box sx={{ flexGrow: 1 }}>
+                    <Typography variant="body2">
+                      {u.monthly_token_limit !== null
+                        ? `${u.month_tokens.toLocaleString()} of ${u.monthly_token_limit.toLocaleString()} tokens allowed this month`
+                        : 'No monthly limit set'}
+                    </Typography>
+                    {used !== null && (
+                      <LinearProgress variant="determinate" value={used} color={used >= 90 ? 'error' : 'primary'} aria-label="Monthly limit used"
+                        sx={{ mt: 0.75, height: 6, maxWidth: 480, bgcolor: 'divider' }} />
+                    )}
+                  </Box>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+                    <TextField size="small" type="number" label="Monthly token limit (all projects)" value={limit} sx={{ width: 280 }}
+                      onChange={(e) => setLimit(e.target.value)} />
+                    <Button variant="outlined" disabled={limit === '' || action.busy} sx={{ whiteSpace: 'nowrap' }}
+                      onClick={() => void action.run(() => endpoints.setAiBudget(Number(limit)), () => { setLimit(''); setTick((t) => t + 1); })}>
+                      Set limit
+                    </Button>
+                  </Stack>
+                </Stack>
+                <ActionError error={action.error} />
+              </Box>
+              {rows.length === 0 ? <Box sx={{ px: 2.5, pb: 2 }}><Empty>No AI calls this month.</Empty></Box> : (
+                <TableContainer sx={{ borderTop: 1, borderColor: 'divider' }}>
+                  <Table size="small" aria-label="AI usage" sx={edge}>
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>Task</TableCell><TableCell>Model</TableCell><TableCell align="right">Calls</TableCell>
+                        <TableCell align="right">Tokens in</TableCell><TableCell align="right">Tokens out</TableCell>
+                        <TableCell align="right">Blocked or failed</TableCell><TableCell align="right">Cost USD</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {rows.map((r) => (
+                        <TableRow key={`${r.task}|${r.model_id}`}>
+                          <TableCell>{humanize(r.task)}</TableCell>
+                          <TableCell>{r.model_id}</TableCell>
+                          <TableCell align="right">{r.calls}</TableCell>
+                          <TableCell align="right">{r.input_tokens.toLocaleString()}</TableCell>
+                          <TableCell align="right">{r.output_tokens.toLocaleString()}</TableCell>
+                          <TableCell align="right" sx={r.blocked_or_failed ? { color: 'error.main', fontWeight: 600 } : undefined}>{r.blocked_or_failed}</TableCell>
+                          <TableCell align="right">{r.cost_usd}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              )}
+            </>
+          );
+        }}
       </Loadable>
-    </Section>
+    </Card>
   );
 }
 
 // ---------------------------------------------------------------- page
 
+const TABS: [string, string][] = [
+  ['tasks', 'Tasks'], ['providers', 'Providers and models'], ['usage', 'Usage'], ['history', 'Approval history'],
+];
+
 function AiAdmin() {
   const { me } = useSession();
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find(([key]) => key === params.get('tab'))?.[0] ?? 'tasks';
   const [tick, setTick] = useState(0);
   const refresh = () => setTick((t) => t + 1);
   const providers = useApi(endpoints.aiProviders, `p|${tick}`);
@@ -520,13 +625,6 @@ function AiAdmin() {
   }
   return (
     <Stack spacing={3}>
-      <div>
-        <Typography variant="h1">AI providers</Typography>
-        <Typography color="text.secondary">
-          Which AI models the platform may use, for which tasks and which data. Every change is audited. AI only suggests;
-          people confirm and approve.
-        </Typography>
-      </div>
       {!mfa && (
         <Alert severity="warning">
           You are signed in without multi-factor authentication. You can view these settings, but changing or approving them needs MFA.
@@ -547,30 +645,51 @@ function AiAdmin() {
           return (
             <>
               <Approvals changes={cs} meId={me?.user.id} canDecide={mfa} refresh={refresh} />
-              <Loadable state={providers}>
-                {(ps) => (
-                  <Loadable state={models}>
-                    {(ms) => (
-                      <>
-                        <Loadable state={routes}>
-                          {(rs) => <Routing routes={rs} providers={ps} models={ms} pending={pending} refresh={refresh} submit={submit} />}
-                        </Loadable>
-                        <Providers providers={ps} pending={pending} refresh={refresh} submit={submit} />
-                        <Models providers={ps} models={ms} refresh={refresh} submit={submit} />
-                      </>
+              <Tabs value={tab} onChange={(_, key: string) => setParams({ tab: key }, { replace: true })} variant="scrollable"
+                aria-label="AI settings" sx={{ borderBottom: 1, borderColor: 'divider' }}>
+                {TABS.map(([key, label]) => <Tab key={key} value={key} label={label} id={`ai-tab-${key}`} aria-controls="ai-panel" />)}
+              </Tabs>
+              <Stack spacing={3} role="tabpanel" id="ai-panel" aria-labelledby={`ai-tab-${tab}`}>
+                {(tab === 'tasks' || tab === 'providers') && (
+                  <Loadable state={providers}>
+                    {(ps) => (
+                      <Loadable state={models}>
+                        {(ms) => tab === 'tasks' ? (
+                          <Loadable state={routes}>
+                            {(rs) => <Routing routes={rs} providers={ps} models={ms} pending={pending} refresh={refresh} submit={submit} />}
+                          </Loadable>
+                        ) : (
+                          <>
+                            <Providers providers={ps} pending={pending} refresh={refresh} submit={submit} />
+                            <Models providers={ps} models={ms} refresh={refresh} submit={submit} />
+                          </>
+                        )}
+                      </Loadable>
                     )}
                   </Loadable>
                 )}
-              </Loadable>
+                {tab === 'usage' && <Usage />}
+                {tab === 'history' && <History changes={cs} />}
+              </Stack>
             </>
           );
         }}
       </Loadable>
-      <Usage />
     </Stack>
   );
 }
 
 export function AiProvidersPage() {
-  return <RequireUser><AiAdmin /></RequireUser>;
+  return (
+    <Stack spacing={3} sx={{ maxWidth: 1280 }}>
+      <div>
+        <Typography variant="h1" gutterBottom>AI providers</Typography>
+        <Typography sx={{ ...muted, maxWidth: 760 }}>
+          Which AI models the platform may use, for which tasks and which data. Every change is audited. AI only suggests;
+          people confirm and approve.
+        </Typography>
+      </div>
+      <RequireUser><AiAdmin /></RequireUser>
+    </Stack>
+  );
 }

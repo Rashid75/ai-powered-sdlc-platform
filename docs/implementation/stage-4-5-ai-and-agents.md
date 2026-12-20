@@ -6,7 +6,7 @@
   `classification_justification`, optional `inference_geo`, `is_enabled`.
 - **Models**: provider model ID, `effort`, `max_output_tokens`, cost per million tokens,
   `allow_refusal_fallback` (default **off**).
-- **Task routes**: each AI task (`requirement_analysis`, `stakeholder_analysis`,
+- **Task routes**: each AI task (`requirement_analysis`, `answer_check`,
   `requirement_generation`, `quality_check`, `document_extraction`) maps to one model. No route
   means the deterministic local heuristic.
 - **Budgets** per project (or global), checked before every call.
@@ -41,7 +41,7 @@
 | Agent | Task | Reads | Needs template flag | Writes (as suggestions) |
 |---|---|---|---|---|
 | Requirement Analyst | requirement_analysis | requirement, template, items, findings, questions | `draft_questions` | findings, draft questions |
-| Stakeholder Analyst | stakeholder_analysis | requirement, template, project team, questions | `suggest_stakeholders` | suggested assignments, conflicts |
+| Answer Checker | answer_check | requirement, confirmed answers, decisions, earlier warnings | — | warnings: contradicting answers, undecided points |
 | Requirement Engineer | requirement_generation | requirement, template, items, questions, decisions | `generate_drafts` | `ai_suggestion` items with sources |
 | Quality Checker | quality_check | requirement, template, items, trace links | — | quality report |
 

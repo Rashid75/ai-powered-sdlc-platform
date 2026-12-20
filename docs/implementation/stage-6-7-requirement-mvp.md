@@ -35,6 +35,8 @@ conflicts and decisions (6.4–6.5) in [stage-2-3-core-domain.md](stage-2-3-core
   is audited and served with `Content-Disposition: attachment`, `nosniff`, `no-store`.
 - Extraction goes through the AI gateway task `document_extraction` (local heuristic by
   default, so the same classification guard applies to any external provider).
+- A file the AI could not read is kept with status `failed` and the reason. `POST /documents/{id}/retry`
+  (or uploading the same file again) reads it again; a document already read cannot be read twice.
 - Accepting statements creates items through `requirements.add_generated_items` with
   `origin=document`, state `draft` (imported human text is not an AI suggestion), and a source
   reference `filename p.N`.
@@ -62,7 +64,10 @@ conflicts and decisions (6.4–6.5) in [stage-2-3-core-domain.md](stage-2-3-core
   leads and QA engineers.
 - All transitions are stored in `workflows.transitions` and audited.
 
-## integrations module (Jira, 6.10)
+## integrations module (Jira, 6.10): removed
+> Removed on 2026-12-20 (migration 0025). Handoff shows a "Delivery tool" placeholder until another
+> tool is chosen. Every mention of Jira in this document describes the earlier build.
+
 - Per-project connection: `simulated` (default, no network) or `live` (Jira Cloud REST v3,
   https only, service account e-mail + **name** of the API-token secret).
 - **Sync** (`POST /requirements/{id}/jira-sync`) only for an approved, locked baseline: one
@@ -86,12 +91,13 @@ conflicts and decisions (6.4–6.5) in [stage-2-3-core-domain.md](stage-2-3-core
 ## Frontend
 | Screen | Path | Notes |
 |---|---|---|
-| Overview dashboard | `/` | stats, by stage, recent requirements, backend status |
-| Projects | `/projects` | list, create (with data classification) |
+| Overview dashboard | `/` | stats, the five most urgent tasks, requirements by stage, recent requirements, backend status |
+| Projects | `/projects` | one card per project with requirement counts and your role; create (with data classification) |
 | Project | `/projects/:id` | requirements list/search/create; Jira connection (PM/PO) |
 | Requirement workspace | `/requirements/:id?tab=` | stage stepper + tabs: Overview (move stage), Documents, AI assistants, Stakeholders, Questions, Requirements (items), Quality & approval, Versions, Traceability & Jira |
-| My tasks | `/tasks` | tasks + notifications |
-| Templates & policies | `/templates` | active templates incl. AI authority flags |
+| My tasks | `/tasks` | tasks grouped by due date, filter by type |
+| Notifications | `/notifications` | opened from the bell in the top bar: all or unread, by day, 25 per page |
+| Templates & policies | `/templates?template=<code>` | active templates: roles, sign-offs, AI authority, required sections, standard questions |
 
 - Local sign-in: a user switcher in the top bar lists the synthetic demo users and has an
   "MFA verified" switch; the choice is kept in `sessionStorage` (it is not a credential). It is
@@ -108,6 +114,8 @@ At the user's request, confirming AI suggestions is now separated from requestin
   `origin = "ai"` and `created_by` equal to the caller, i.e. the caller started the run.
   The audit trail already records the run id for every confirmation.
 - API: `ItemOut` now includes `created_by`, so the UI can explain the rule up front.
+- Frontend (Items tab): items are grouped by type, with criteria under their story, and filtered by state. Rejecting
+  asks for a reason, which is stored and shown on the item. A locked or rejected requirement offers no changes.
 - Frontend (Items tab): items from your own run are marked "From your run: needs someone
   else"; selecting one disables Confirm and shows who must confirm. Reject stays available.
 - Tests: `test_requester_cannot_confirm_own_ai_suggestions` (API) and

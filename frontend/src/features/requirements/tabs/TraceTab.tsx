@@ -1,74 +1,84 @@
-import Button from '@mui/material/Button';
+import Card from '@mui/material/Card';
+import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
 
 import { endpoints } from '../../../shared/api/endpoints';
+import type { TraceRow } from '../../../shared/api/types';
 import { useApi } from '../../../shared/api/useApi';
-import { ActionError, Empty, Loadable, Section, StatusChip } from '../../../shared/ui/common';
-import { useAction } from '../../../shared/ui/useAction';
+import { EmptyState, Loadable, PanelHeader } from '../../../shared/ui/common';
+import { edge, muted } from '../../../shared/ui/styles';
 import type { TabProps } from '../shared';
 
-export function TraceTab({ req, can }: TabProps) {
-  const [tick, setTick] = useState(0);
-  const rows = useApi(() => endpoints.traceability(req.id), `${req.id}|${tick}`);
-  const jobs = useApi(() => endpoints.jiraJobs(req.id), `${req.id}|j|${tick}`);
-  const action = useAction();
+/** Story → acceptance criterion → test. Tests belong to a later phase: until the first one is linked,
+ * a criterion without a test is expected and is not shown as a gap. */
+export function TraceTab({ req }: TabProps) {
+  const rows = useApi(() => endpoints.traceability(req.id), req.id);
+  const list = rows.data ?? [];
+  const testing = list.some((r) => r.tests.length > 0);
+  const gapOf = (r: TraceRow) => (testing || !r.criterion_key ? r.gap : null);
+  const gaps = list.filter(gapOf).length;
   return (
-    <Stack spacing={2}>
-      <Section title="Traceability matrix">
-        <Loadable state={rows}>
-          {(list) => list.length === 0 ? <Empty>No stories yet.</Empty> : (
-            <Table size="small">
-              <TableHead><TableRow><TableCell>Story</TableCell><TableCell>Acceptance criterion</TableCell><TableCell>Tests</TableCell><TableCell>Jira</TableCell><TableCell>Gap</TableCell></TableRow></TableHead>
+    <Card>
+      <PanelHeader title="Traceability matrix" action={list.length > 0 && (
+        <Stack direction="row" sx={{ gap: 1, py: 1, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {!testing && <Chip size="small" variant="outlined" label="Tests come in a later phase" />}
+          <Chip size="small" variant="outlined" color={gaps ? 'warning' : 'success'} label={gaps ? `${gaps} ${gaps === 1 ? 'gap' : 'gaps'}` : 'No gaps'} />
+        </Stack>
+      )} />
+      <Typography variant="body2" sx={{ ...muted, px: 2.5, py: 1.5 }}>
+        Each user story, how you will know it works, and the tests that prove it.
+      </Typography>
+      <Loadable state={rows}>
+        {() => list.length === 0 ? <EmptyState title="No stories yet">User stories appear here once they are generated or added.</EmptyState> : (
+          <TableContainer>
+            <Table size="small" aria-label="Traceability matrix" sx={edge}>
+              <TableHead>
+                <TableRow>
+                  <TableCell>User story</TableCell><TableCell>Acceptance criterion</TableCell>
+                  {testing && <TableCell>Tests</TableCell>}
+                </TableRow>
+              </TableHead>
               <TableBody>
-                {list.map((r, i) => (
-                  <TableRow key={i}>
-                    <TableCell>{r.story_key} {r.story_title}</TableCell>
-                    <TableCell>{r.criterion_key} {r.criterion_title}</TableCell>
-                    <TableCell>{r.tests.join(', ')}</TableCell>
-                    <TableCell>{r.external_issues.join(', ')}</TableCell>
-                    <TableCell>{r.gap && <Typography variant="body2" color="warning.main">{r.gap}</Typography>}</TableCell>
-                  </TableRow>
-                ))}
+                {list.map((r, i) => {
+                  // A story with several criteria is named once, beside the first of them.
+                  const first = !r.story_key || list[i - 1]?.story_key !== r.story_key;
+                  const last = !r.story_key || list[i + 1]?.story_key !== r.story_key;
+                  const gap = gapOf(r);
+                  const warning = <Typography variant="body2" sx={{ color: 'warning.main', fontWeight: 600 }}>{gap}</Typography>;
+                  return (
+                    <TableRow key={i} sx={{ verticalAlign: 'top' }}>
+                      <TableCell sx={{ width: '42%', minWidth: 200, borderBottomColor: last ? undefined : 'transparent' }}>
+                        {first && (
+                          <>
+                            <Typography variant="body2" sx={{ fontWeight: 600 }}>{r.story_title}</Typography>
+                            <Typography variant="body2" sx={muted}>{r.story_key}</Typography>
+                          </>
+                        )}
+                      </TableCell>
+                      <TableCell sx={{ minWidth: 200 }}>
+                        {r.criterion_key ? (
+                          <>
+                            <Typography variant="body2">{r.criterion_title}</Typography>
+                            <Typography variant="body2" sx={muted}>{r.criterion_key}</Typography>
+                          </>
+                        ) : gap && warning}
+                      </TableCell>
+                      {testing && <TableCell>{r.tests.length > 0 ? r.tests.join(', ') : r.criterion_key && gap && warning}</TableCell>}
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
-          )}
-        </Loadable>
-      </Section>
-      <Section title="Jira" action={can('integration.sync') && (
-        <Button variant="contained" disabled={req.status !== 'approved' || action.busy}
-          onClick={() => void action.run(() => endpoints.jiraSync(req.id), () => setTick((t) => t + 1))}>
-          Send approved baseline to Jira
-        </Button>
-      )}>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-          Only an approved, locked baseline is sent: one epic plus one story per user story with its
-          acceptance criteria. Re-sending is safe; existing issues are reused and only failures are retried.
-        </Typography>
-        <ActionError error={action.error} />
-        <Loadable state={jobs}>
-          {(list) => list.length === 0 ? <Empty>Not sent yet.</Empty> : (
-            <Stack spacing={1}>
-              {list.map((j) => (
-                <div key={j.id}>
-                  <Typography component="div">v{j.version_label} · attempt {j.attempts} · {j.summary} <StatusChip value={j.status} /></Typography>
-                  {j.items.map((it, n) => (
-                    <Typography key={n} variant="body2" color={it.error ? 'error' : 'text.secondary'}>
-                      {it.kind}: {it.title} → {it.external_key ?? it.error}
-                    </Typography>
-                  ))}
-                </div>
-              ))}
-            </Stack>
-          )}
-        </Loadable>
-      </Section>
-    </Stack>
+          </TableContainer>
+        )}
+      </Loadable>
+    </Card>
   );
 }

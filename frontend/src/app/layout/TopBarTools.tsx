@@ -15,12 +15,12 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link as RouterLink, useNavigate } from 'react-router';
 
 import { useSession } from '../../features/session/useSession';
 import { endpoints } from '../../shared/api/endpoints';
 import type { Requirement } from '../../shared/api/types';
-import { useApi } from '../../shared/api/useApi';
+import { useNotifications } from '../../shared/api/useNotifications';
 
 const iconButton = { border: 1, borderColor: 'divider', borderRadius: 2.5, width: 40, height: 40 } as const;
 
@@ -50,8 +50,9 @@ export function SearchButton() {
   const close = () => { setOpen(false); setQ(''); setResults(null); };
   return (
     <>
-      <Button color="inherit" startIcon={<SearchOutlined />} onClick={() => setOpen(true)} sx={{ fontWeight: 600 }}>
-        Search
+      <Button color="inherit" aria-label="Search" onClick={() => setOpen(true)} sx={{ fontWeight: 600, minWidth: 40, gap: 1 }}>
+        <SearchOutlined fontSize="small" />
+        <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>Search</Box>
       </Button>
       <Dialog open={open} onClose={close} fullWidth maxWidth="sm">
         <DialogContent>
@@ -77,12 +78,11 @@ export function SearchButton() {
   );
 }
 
-/** In-app notifications: unread count, the latest 20, mark as read. */
+/** In-app notifications: unread count, the latest 20, mark as read, and the way to the full list. */
 export function NotificationsButton() {
   const { devUser } = useSession();
   const navigate = useNavigate();
-  const [tick, setTick] = useState(0);
-  const notes = useApi(endpoints.notifications, `${devUser ?? ''}|${tick}`);
+  const { state: notes, markRead, markAllRead } = useNotifications(devUser);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   if (!devUser) return null;
   const unread = notes.data?.unread ?? 0;
@@ -90,7 +90,7 @@ export function NotificationsButton() {
   return (
     <>
       <IconButton aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'} sx={iconButton}
-        onClick={(e) => { setAnchor(e.currentTarget); setTick((t) => t + 1); }}>
+        onClick={(e) => { setAnchor(e.currentTarget); notes.reload(); }}>
         <Badge color="error" variant="dot" invisible={unread === 0}>
           <NotificationsNoneOutlined fontSize="small" />
         </Badge>
@@ -101,7 +101,7 @@ export function NotificationsButton() {
         <Stack direction="row" sx={{ alignItems: 'center', px: 2, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
           <Typography variant="h3" sx={{ flexGrow: 1 }}>Notifications</Typography>
           {unread > 0 && (
-            <Button size="small" onClick={() => void endpoints.readAllNotifications().then(() => setTick((t) => t + 1))}>
+            <Button size="small" onClick={() => void markAllRead()}>
               Mark all read
             </Button>
           )}
@@ -113,7 +113,7 @@ export function NotificationsButton() {
             {items.map((n) => (
               <ListItemButton key={n.id}
                 onClick={() => {
-                  void endpoints.readNotification(n.id).then(() => setTick((t) => t + 1));
+                  void markRead(n.id);
                   setAnchor(null);
                   if (n.link) void navigate(n.link);
                 }}>
@@ -125,6 +125,9 @@ export function NotificationsButton() {
             ))}
           </List>
         )}
+        <Box sx={{ p: 1, borderTop: 1, borderColor: 'divider' }}>
+          <Button fullWidth component={RouterLink} to="/notifications" onClick={() => setAnchor(null)}>See all notifications</Button>
+        </Box>
       </Popover>
     </>
   );

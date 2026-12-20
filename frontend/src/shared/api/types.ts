@@ -94,6 +94,7 @@ export interface Item {
   parent_id: Uuid | null;
   confidence: number | null;
   confirmed_by_name: string | null;
+  rejected_reason?: string | null;
   created_by: Uuid;
   sources: Source[];
 }
@@ -379,15 +380,6 @@ export interface Transition {
   created_at: string;
 }
 
-export interface SyncJob {
-  id: Uuid;
-  version_label: string;
-  status: string;
-  attempts: number;
-  summary: string | null;
-  items: { kind: string; title: string; status: string; external_key: string | null; error: string | null }[];
-}
-
 export interface Template {
   id: Uuid;
   code: string;
@@ -396,10 +388,18 @@ export interface Template {
   description: string | null;
   requirement_type: string;
   is_active: boolean;
-  mandatory_sections: { key: string; title: string }[];
+  mandatory_sections: { key: string; title: string; description?: string | null }[];
   mandatory_stakeholder_roles: string[];
   approval_roles: string[];
-  question_bank: { text: string; is_mandatory?: boolean }[];
+  question_bank: {
+    key: string;
+    text: string;
+    mandatory: boolean;
+    section?: string | null;
+    rationale?: string | null;
+    suggested_role?: string | null;
+    options?: string[];
+  }[];
   min_quality_score: number;
   ai_authority: Record<string, boolean>;
 }
@@ -409,6 +409,7 @@ export interface Task {
   title: string;
   requirement_id: Uuid;
   requirement_key: string;
+  requirement_title: string;
   link: string;
   due_date: string | null;
 }
@@ -442,15 +443,20 @@ export interface Notification {
   created_at: string;
 }
 
+/** A problem across the answers: they contradict each other, or one leaves a decision open. */
 export interface Conflict {
   id: Uuid;
+  kind: 'conflict' | 'undecided';
   title: string;
   description: string;
-  positions: { user_id: Uuid; position: string; user_name?: string | null }[];
+  positions: { user_id: Uuid; position: string; question_key?: string }[];
   question_ids: Uuid[];
   status: string;
   origin: string;
   decision_id: Uuid | null;
+  suggested_question: string | null;
+  follow_up_question_id: Uuid | null;
+  resolution_note: string | null;
   created_at: string;
 }
 

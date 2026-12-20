@@ -1,3 +1,4 @@
+import PersonOutlined from '@mui/icons-material/PersonOutlined';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
@@ -19,9 +20,11 @@ export function UserMenu() {
   const label = me?.user.display_name ?? (devUser ? devUser : 'Choose a demo user');
   return (
     <>
-      <Chip size="small" color="warning" variant="outlined" label="Local dev sign-in" sx={{ mr: 1 }} />
-      <Button variant="outlined" size="small" onClick={(e) => setAnchor(e.currentTarget)} aria-haspopup="menu">
-        {label}
+      <Chip size="small" color="warning" variant="outlined" label="Local dev sign-in" sx={{ mr: 1, display: { xs: 'none', sm: 'inline-flex' } }} />
+      <Button variant="outlined" size="small" onClick={(e) => setAnchor(e.currentTarget)} aria-haspopup="menu" aria-label={label}
+        sx={{ minWidth: 40, whiteSpace: 'nowrap' }}>
+        <PersonOutlined fontSize="small" sx={{ display: { sm: 'none' } }} />
+        <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>{label}</Box>
       </Button>
       <Menu anchorEl={anchor} open={anchor !== null} onClose={() => setAnchor(null)}>
         <Box sx={{ px: 2, py: 0.5 }}>

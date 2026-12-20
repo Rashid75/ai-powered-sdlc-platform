@@ -141,9 +141,16 @@ export function DocumentsTab({ req, onChanged, can }: TabProps) {
                     </Typography>
                   </Box>
                   <StatusChip value={d.status} />
-                  <Button size="small" onClick={() => setOpen(open === d.id ? undefined : d.id)}>
-                    {open === d.id ? 'Hide' : 'Review statements'}
-                  </Button>
+                  {d.status === 'failed' ? canEdit && (
+                    <Button size="small" disabled={action.busy}
+                      onClick={() => void action.run(() => endpoints.retryDocument(d.id), () => setTick((t) => t + 1))}>
+                      Try again
+                    </Button>
+                  ) : (
+                    <Button size="small" onClick={() => setOpen(open === d.id ? undefined : d.id)}>
+                      {open === d.id ? 'Hide' : 'Review statements'}
+                    </Button>
+                  )}
                 </Stack>
                 {d.error && <Typography color="error" variant="body2" sx={{ mt: 0.5 }}>{d.error}</Typography>}
                 {open === d.id && <Box sx={{ mt: 1.5 }}><Statements docId={d.id} onChanged={onChanged} /></Box>}

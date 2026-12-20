@@ -221,43 +221,33 @@ def analyse(ctx: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------- stakeholder analyst
+# ---------------------------------------------------------------- answer checker
+
+UNDECIDED = re.compile(
+    r"\b(tbd|tbc|to be (agreed|confirmed|decided|defined|determined)|not (yet )?decided|"
+    r"undecided|will (check|confirm|decide)|let me check|not sure)\b",
+    re.IGNORECASE,
+)
 
 
-def stakeholders(ctx: dict[str, Any]) -> dict[str, Any]:
-    text = _text(ctx)
-    template = ctx["read_template"]
-    wanted: dict[str, str] = {
-        r: "Mandatory stakeholder in the template" for r in template["mandatory_stakeholder_roles"]
-    }
-    for role, words in ROLE_KEYWORDS.items():
-        hit = next((w for w in words if w in text), None)
-        if hit and role not in wanted:
-            wanted[role] = f"The requirement mentions '{hit}'"
-    # One person per role keeps the list short; the BA can add or swap people.
-    suggestions = []
-    for member in ctx["read_project_team"]:
-        for role in member["roles"]:
-            if role in wanted:
-                suggestions.append(
-                    {"user_id": member["user_id"], "role": role, "reason": wanted.pop(role)}
-                )
-    conflicts = []
-    for q in ctx.get("read_questions", []):
-        answers = q.get("answers") or []
-        if len({a.strip().lower() for a in answers}) > 1:
-            conflicts.append(
-                {
-                    "title": f"Different answers to {q['key']}",
-                    "description": f"Stakeholders gave different answers to: {q['text']}",
-                    "question_keys": [q["key"]],
-                }
-            )
+def check_answers(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Offline: only finds wording that puts a decision off. Comparing what answers mean needs
+    a model, so no conflicts are claimed."""
+    undecided = [
+        {
+            "title": f"{a['question_key']} leaves a decision open",
+            "description": f"The answer says: {a['answer'][:500]}",
+            "question_key": a["question_key"],
+            "follow_up_question": f"What is the final decision on: {a['question'][:500]}",
+        }
+        for a in ctx["read_confirmed_answers"]
+        if UNDECIDED.search(a["answer"])
+    ][:10]
     return {
-        "summary": f"{len(suggestions)} stakeholder suggestions; "
-        f"{len(conflicts)} possible conflicts.",
-        "suggestions": suggestions[:30],
-        "conflicts": conflicts[:10],
+        "summary": "Offline check: looked for undecided wording only; contradictions between "
+        "answers were not checked.",
+        "conflicts": [],
+        "undecided": undecided,
     }
 
 
@@ -531,7 +521,7 @@ def quality(ctx: dict[str, Any]) -> dict[str, Any]:
         )
     consistency = 100 - min(100, 20 * len(dupes))
     # In the requirement phase an item is traced when it cites a source (answer, decision,
-    # document) and, for an acceptance criterion, hangs under its story. Links to tests or Jira
+    # document) and, for an acceptance criterion, hangs under its story. Links to tests or delivery
     # issues only exist after handoff, so they are not expected here.
     traced = [
         i

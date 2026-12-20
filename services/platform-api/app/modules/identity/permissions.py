@@ -52,8 +52,6 @@ class Permission(StrEnum):
     DECISION_RECORD = "decision.record"
     REVIEW_SUBMIT = "review.submit"
     REQUIREMENT_APPROVE = "requirement.approve"
-    INTEGRATION_MANAGE = "integration.manage"
-    INTEGRATION_SYNC = "integration.sync"
     PROJECT_AUDIT_VIEW = "project.audit_view"
 
 
@@ -114,7 +112,6 @@ for _role in _EDITORS:
         Permission.REQUIREMENT_ANALYZE,
         Permission.STAKEHOLDER_MANAGE,
         Permission.DECISION_RECORD,
-        Permission.INTEGRATION_SYNC,
     }
 for _role in _REVIEWERS:
     PROJECT_ROLE_PERMISSIONS[_role] |= {Permission.REVIEW_SUBMIT}
@@ -132,7 +129,6 @@ for _role in (
 for _role in (Role.PROJECT_MANAGER, Role.PRODUCT_OWNER):
     PROJECT_ROLE_PERMISSIONS[_role] |= {
         Permission.PROJECT_MANAGE,
-        Permission.INTEGRATION_MANAGE,
         Permission.PROJECT_AUDIT_VIEW,
     }
 PROJECT_ROLE_PERMISSIONS[Role.COMPLIANCE_OFFICER] |= {Permission.PROJECT_AUDIT_VIEW}

@@ -147,6 +147,7 @@ describe('Requirement workflow screens', () => {
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
     vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'validation', is_locked: false });
     vi.spyOn(endpoints, 'reviews').mockResolvedValue([{ ...REVIEW, kind: 'review' }]);
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([]);
     vi.spyOn(endpoints, 'items').mockResolvedValue([]);
     vi.spyOn(endpoints, 'members').mockResolvedValue([
       { user_id: 'u-ba', display_name: 'Bilal Analyst', email: 'ba@example.test', job_title: null, project_roles: ['business_analyst'] },
@@ -179,7 +180,7 @@ describe('Requirement workflow screens', () => {
     });
   }, 20000);
 
-  it('hands off an approved baseline without Jira', async () => {
+  it('hands off an approved baseline without a delivery tool', async () => {
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
     vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, status: 'approved', current_version_label: '1.0' });
     vi.spyOn(endpoints, 'items').mockResolvedValue([]);
@@ -192,11 +193,44 @@ describe('Requirement workflow screens', () => {
     renderApp('/requirements/r1?tab=handoff');
 
     expect(await screen.findByText(/Baseline v1.0 approved and locked/)).toBeInTheDocument();
-    expect(screen.getByText('Jira sync')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Delivery tool' })).toBeInTheDocument();
+    expect(screen.queryByText(/Jira/)).not.toBeInTheDocument();
     expect(screen.getByText('Not connected yet; not required to hand off')).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: 'No · straight to build' }));
     await user.click(screen.getByRole('button', { name: 'Hand off package' }));
     expect(handoff).toHaveBeenCalledWith('r1', 'Next step: Straight to build');
+  });
+});
+
+describe('Traceability matrix', () => {
+  const row = (over: object) => ({
+    requirement_key: 'REQ-1', story_key: 'US-001', story_title: 'Add a beneficiary', criterion_key: 'AC-001',
+    criterion_title: 'A checker approves', tests: [], external_issues: [], gap: 'No test linked', ...over,
+  });
+  beforeEach(() => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue(REQ);
+  });
+
+  it('before testing starts, highlights only stories without acceptance criteria', async () => {
+    vi.spyOn(endpoints, 'traceability').mockResolvedValue([
+      row({}),
+      row({ story_key: 'US-002', criterion_key: null, criterion_title: null, gap: 'Story has no acceptance criteria' }),
+    ]);
+    renderApp('/requirements/r1?tab=trace');
+    expect(await screen.findByText('Story has no acceptance criteria')).toBeInTheDocument();
+    expect(screen.getAllByText('Tests come in a later phase')).toHaveLength(1);
+    expect(screen.queryByText('No test linked')).not.toBeInTheDocument();
+  });
+
+  it('once a test is linked, a criterion without one is a gap', async () => {
+    vi.spyOn(endpoints, 'traceability').mockResolvedValue([
+      row({ tests: ['TC-1'], gap: null }), row({ criterion_key: 'AC-002' }),
+    ]);
+    renderApp('/requirements/r1?tab=trace');
+    expect(await screen.findByText('TC-1')).toBeInTheDocument();
+    expect(screen.getByText('No test linked')).toBeInTheDocument();
+    expect(screen.queryByText('Tests come in a later phase')).not.toBeInTheDocument();
   });
 });
 
@@ -244,6 +278,7 @@ describe('Validate after a second review round', () => {
     vi.mocked(endpoints.me).mockResolvedValue(ME);
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
     vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'validation', is_locked: false });
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([]);
     // Newest first, as the API lists them.
     vi.spyOn(endpoints, 'reviews').mockResolvedValue([
       { ...REVIEW, id: 'rv2', kind: 'review', created_at: '2026-12-02T10:00:00Z' },

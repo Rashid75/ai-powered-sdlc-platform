@@ -1,6 +1,8 @@
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
+import Avatar from '@mui/material/Avatar';
 import Button from '@mui/material/Button';
+import Card from '@mui/material/Card';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import Dialog from '@mui/material/Dialog';
@@ -14,6 +16,7 @@ import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
@@ -23,7 +26,7 @@ import { useState } from 'react';
 import { endpoints } from '../../shared/api/endpoints';
 import type { DirectoryUser, Member } from '../../shared/api/types';
 import { useApi } from '../../shared/api/useApi';
-import { ActionError, Loadable, Section } from '../../shared/ui/common';
+import { ActionError, Loadable, PanelHeader } from '../../shared/ui/common';
 import { humanize } from '../../shared/ui/format';
 import { useAction } from '../../shared/ui/useAction';
 
@@ -98,6 +101,8 @@ function RolesDialog({ projectId, member, existing, onClose, onSaved }: {
   );
 }
 
+const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((w) => w.charAt(0)).join('').toUpperCase();
+
 /** Who belongs to a project and in which roles. Managing it needs project.manage (project
  * manager, product owner or administrator); the API enforces this and audits every change. */
 export function MembersSection({ projectId, canManage }: { projectId: string; canManage: boolean }) {
@@ -107,62 +112,73 @@ export function MembersSection({ projectId, canManage }: { projectId: string; ca
   const action = useAction();
   const refresh = () => setTick((t) => t + 1);
   return (
-    <Section title="Members" action={canManage && <Button variant="outlined" onClick={() => setEditing('new')}>+ Add member</Button>}>
+    <Card>
+      <PanelHeader title="Members" count={members.data ? String(members.data.length) : undefined}
+        action={canManage && <Button size="small" variant="outlined" onClick={() => setEditing('new')}>+ Add member</Button>} />
       <Loadable state={members}>
         {(list) => {
           const held = new Set(list.flatMap((m) => m.project_roles));
           const missing = PHASE_ROLES.filter((r) => !held.has(r));
           return (
-            <Stack spacing={1.5}>
+            <>
               {missing.length > 0 && (
-                <Alert severity="info">
+                <Alert severity="info" sx={{ m: 2.5 }}>
                   Nobody in this project is a {missing.map(humanize).join(', ')} yet. Templates may require these
                   roles before questions can be sent.
                 </Alert>
               )}
-              <Table size="small" aria-label="Members">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>Person</TableCell>
-                    <TableCell>Project roles</TableCell>
-                    {canManage && <TableCell align="right">Actions</TableCell>}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {list.map((m) => (
-                    <TableRow key={m.user_id}>
-                      <TableCell>
-                        {m.display_name}
-                        <Typography variant="body2" color="text.secondary">{m.job_title ?? m.email}</Typography>
-                      </TableCell>
-                      <TableCell>
-                        <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
-                          {m.project_roles.map((r) => <Chip key={r} size="small" label={humanize(r)} />)}
-                        </Stack>
-                      </TableCell>
-                      {canManage && (
-                        <TableCell align="right">
-                          <Button size="small" onClick={() => setEditing(m)}>Edit roles</Button>
-                          <Button size="small" color="error" disabled={action.busy}
-                            onClick={() => void action.run(() => endpoints.removeMember(projectId, m.user_id), refresh)}>
-                            Remove
-                          </Button>
-                        </TableCell>
-                      )}
+              <TableContainer>
+                <Table size="small" aria-label="Members">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell sx={{ pl: 2.5 }}>Person</TableCell>
+                      <TableCell>Project roles</TableCell>
+                      {canManage && <TableCell align="right" sx={{ pr: 2.5 }}>Actions</TableCell>}
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHead>
+                  <TableBody>
+                    {list.map((m) => (
+                      <TableRow key={m.user_id}>
+                        <TableCell sx={{ pl: 2.5 }}>
+                          <Stack direction="row" sx={{ alignItems: 'center', gap: 1.5 }}>
+                            <Avatar aria-hidden sx={{ width: 32, height: 32, fontSize: 13, fontWeight: 600, bgcolor: 'primary.light', color: 'primary.dark' }}>
+                              {initials(m.display_name)}
+                            </Avatar>
+                            <div>
+                              <Typography variant="body2" sx={{ fontWeight: 600 }}>{m.display_name}</Typography>
+                              <Typography variant="body2" sx={{ color: 'text.secondary' }}>{m.job_title ?? m.email}</Typography>
+                            </div>
+                          </Stack>
+                        </TableCell>
+                        <TableCell>
+                          <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap' }}>
+                            {m.project_roles.map((r) => <Chip key={r} size="small" variant="outlined" label={humanize(r)} />)}
+                          </Stack>
+                        </TableCell>
+                        {canManage && (
+                          <TableCell align="right" sx={{ pr: 2.5, whiteSpace: 'nowrap' }}>
+                            <Button size="small" onClick={() => setEditing(m)}>Edit roles</Button>
+                            <Button size="small" color="error" disabled={action.busy}
+                              onClick={() => void action.run(() => endpoints.removeMember(projectId, m.user_id), refresh)}>
+                              Remove
+                            </Button>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
               <ActionError error={action.error} />
               {editing && (
                 <RolesDialog projectId={projectId} member={editing === 'new' ? undefined : editing}
                   existing={list.map((m) => m.user_id)} onClose={() => setEditing(null)}
                   onSaved={() => { setEditing(null); refresh(); }} />
               )}
-            </Stack>
+            </>
           );
         }}
       </Loadable>
-    </Section>
+    </Card>
   );
 }

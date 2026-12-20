@@ -18,7 +18,7 @@ this document.
 4. **No shared business logic.** `core/` and `shared/` hold technical concerns only (config,
    logging, DB session, IDs, actor context) — never business rules.
 5. **One external system, one owner.** AI providers are reached only through `ai_providers`;
-   Jira/Teams/Confluence only through `integrations`.
+   a delivery tool, Teams or Confluence only through a future `integrations` module.
 
 Rules 2 and 4 are enforced by an automated import check:
 `services/platform-api/tests/test_module_boundaries.py`.
@@ -38,7 +38,7 @@ Rules 2 and 4 are enforced by an automated import check:
 | 9 | Document Management | `documents` | Uploaded files (metadata), extraction results, page/section provenance | Ingesting BRDs and specs safely | 6.1 |
 | 10 | Notification | `notifications` | Notification records, preferences, reminders | Email (later Teams), reminders, escalation | 6.4 |
 | 11 | Workflow & Approval | `workflows` | Workflow instances, stage transitions, review assignments, gate evaluations, sign-offs | Deterministic orchestration and approval gates | 6.5, 6.8 |
-| 12 | Integration | `integrations` | External links (e.g. REQ ↔ Jira issue), sync jobs and results, connection config (no secrets) | Jira import and idempotent sync; later Confluence, Teams, Figma, GitHub | 6.10 |
+| 12 | Integration (not built) | `integrations` | Jira was removed on 2026-12-20 (migration 0025). A delivery tool will bring its own links, jobs and connection config (no secrets) | To be decided | later |
 | 13 | Knowledge Base | `knowledge` | Project knowledge entries, embeddings (later) | Shared project context for agents | 7.1 |
 
 ## Interaction examples
@@ -47,7 +47,7 @@ Rules 2 and 4 are enforced by an automated import check:
 |---|---|
 | AI analyses a requirement | `workflows` → `agents` (Requirement Analyst) → `ai_providers` → result stored by `requirements` as *suggestions*; questions stored by `stakeholders` |
 | Stakeholder answers a question | `stakeholders` records answer (actor from `identity`) → `audit` event → `workflows` re-evaluates stage |
-| Approval | `workflows` evaluates gate (asks `requirements`, `stakeholders`, `policies`) → human sign-off with MFA (`identity`) → `requirements` creates baseline → `integrations` syncs Jira |
+| Approval | `workflows` evaluates gate (asks `requirements`, `stakeholders`, `policies`) → human sign-off with MFA (`identity`) → `requirements` creates baseline |
 
 ## Likely first extractions
 

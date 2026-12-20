@@ -59,6 +59,11 @@ def request_run(session: Session, actor: Actor, agent_key: str, requirement_id: 
             f"Template {template.name} does not allow AI to "
             f"{agent.authority_flag.replace('_', ' ')}"
         )
+    if agent_key == "answer_checker":
+        if stakeholders.unconfirmed_questions(session, req.id):
+            raise BusinessRuleError("Confirm every answer before checking them together")
+        if not stakeholders.confirmed_answers(session, req.id):
+            raise BusinessRuleError("There are no confirmed answers to check yet")
     busy = session.scalar(
         select(AgentRun).where(
             AgentRun.agent_key == agent_key,
@@ -251,25 +256,17 @@ def _apply_analysis(session: Session, actor: Actor, run: AgentRun, out: dict[str
     return f"Stored {len(findings)} findings and {len(created)} draft questions for review."
 
 
-def _apply_stakeholders(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
-    valid = []
-    for s in out["suggestions"]:
-        try:
-            valid.append({**s, "user_id": UUID(s["user_id"])})
-        except ValueError:
-            continue
-    n = stakeholders.add_ai_assignments(
-        session, actor, run.requirement_id, valid, agent_run_id=run.id
+def _apply_answer_check(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
+    conflicts, undecided, skipped = stakeholders.store_answer_warnings(
+        session,
+        actor,
+        run.requirement_id,
+        out["conflicts"],
+        out["undecided"],
+        agent_run_id=run.id,
     )
-    by_key = {q.key: q.id for q in stakeholders.questions_with_answers(session, run.requirement_id)}
-    conflicts = [
-        {**c, "question_ids": [by_key[k] for k in c["question_keys"] if k in by_key]}
-        for c in out["conflicts"]
-    ]
-    m = stakeholders.add_ai_conflicts(
-        session, actor, run.requirement_id, conflicts, agent_run_id=run.id
-    )
-    return f"Stored {n} stakeholder suggestions and {m} possible conflicts."
+    note = f" {skipped} invalid or already raised were skipped." if skipped else ""
+    return f"Stored {conflicts} possible conflicts and {undecided} undecided points.{note}"
 
 
 _DETAIL_TYPES = ("business_rule", "functional_requirement", "assumption")
@@ -343,7 +340,7 @@ def _apply_quality(session: Session, actor: Actor, run: AgentRun, out: dict[str,
 
 APPLY: dict[str, Callable[[Session, Actor, AgentRun, dict[str, Any]], str]] = {
     "requirement_analyst": _apply_analysis,
-    "stakeholder_analyst": _apply_stakeholders,
+    "answer_checker": _apply_answer_check,
     "requirement_engineer": _apply_generation,
     "quality_checker": _apply_quality,
 }

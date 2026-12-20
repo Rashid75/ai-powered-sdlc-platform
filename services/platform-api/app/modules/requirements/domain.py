@@ -36,7 +36,7 @@ STATUSES: tuple[Status, ...] = (
     "rejected",
 )
 Priority = Literal["low", "medium", "high", "critical"]
-IntakeChannel = Literal["form", "free_text", "document", "jira", "meeting_notes"]
+IntakeChannel = Literal["form", "free_text", "document", "meeting_notes"]
 
 ItemType = Literal[
     "business_rule",
@@ -61,8 +61,8 @@ ITEM_PREFIX: dict[str, str] = {
 ConfirmationState = Literal[
     "draft", "ai_suggestion", "stakeholder_confirmed", "approved", "rejected"
 ]
-Origin = Literal["manual", "ai", "document", "jira", "stakeholder", "template"]
-SourceType = Literal["document", "question", "answer", "decision", "jira", "manual", "meeting"]
+Origin = Literal["manual", "ai", "document", "stakeholder", "template"]
+SourceType = Literal["document", "question", "answer", "decision", "manual", "meeting"]
 FindingKind = Literal["gap", "ambiguity", "assumption", "scope_question", "risk"]
 FindingStatus = Literal["open", "resolved", "dismissed"]
 Severity = Literal["low", "medium", "high"]

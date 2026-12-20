@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { endpoints } from '../shared/api/endpoints';
-import type { AgentRun, Assignment, Item, Me, Member, Question, Requirement, StakeholderOverview } from '../shared/api/types';
+import type { AgentRun, Assignment, Conflict, Item, Me, Member, Question, Requirement, StakeholderOverview } from '../shared/api/types';
 import { renderApp } from './renderApp';
 
 vi.mock('../shared/api/system', () => ({
@@ -292,6 +292,78 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
       await user.click(await screen.findByRole('button', { name: 'Generate spec' }));
       expect(await screen.findByText(/Generating the specification failed: The AI provider returned an error \(503\)/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    });
+
+    describe('Answer check', () => {
+      const warning = (id: string, extra: Partial<Conflict>): Conflict => ({
+        id, kind: 'conflict', title: 'How far back?', description: 'Both cannot be true.', positions: [], question_ids: ['q1', 'q2'],
+        status: 'open', origin: 'ai', decision_id: null, suggested_question: null, follow_up_question_id: null,
+        resolution_note: null, created_at: '2026-12-20T10:00:00Z', ...extra,
+      });
+      const clash = warning('c1', { positions: [
+        { user_id: 'u-sec', position: '7 years', question_key: 'Q-01' },
+        { user_id: 'u-sec', position: '3 years', question_key: 'Q-02' },
+      ] });
+      const vague = warning('c2', { kind: 'undecided', title: 'No limit set', question_ids: ['q1'], suggested_question: 'What is the limit?' });
+      beforeEach(() => {
+        signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'requirement.edit', 'requirement.analyze', 'decision.record']);
+        vi.spyOn(endpoints, 'items').mockResolvedValue([]);
+        vi.spyOn(endpoints, 'members').mockResolvedValue(MEMBERS);
+      });
+
+      it('checks the answers with a loader, then shows what it found', async () => {
+        const start = vi.spyOn(endpoints, 'runAgent').mockResolvedValue(run('queued'));
+        vi.spyOn(endpoints, 'agentRun').mockImplementation(() => {
+          vi.spyOn(endpoints, 'conflicts').mockResolvedValue([clash]);
+          vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([run('succeeded', { agent_key: 'answer_checker' })]);
+          return Promise.resolve(run('succeeded'));
+        });
+        const user = userEvent.setup();
+        renderApp('/requirements/r1?tab=consolidate');
+        await user.click(await screen.findByRole('button', { name: 'Check answers' }));
+        expect(await screen.findByRole('progressbar', { name: 'AI is checking the answers' })).toBeInTheDocument();
+        expect(start).toHaveBeenCalledWith('r1', 'answer_checker');
+        expect(await screen.findByText('Answer check · 1 to review', {}, { timeout: 4000 })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled();
+        // A warning does not stop the spec.
+        expect(screen.getByRole('button', { name: 'Generate spec' })).toBeEnabled();
+      });
+
+      it('records a decision that neither answer gave', async () => {
+        vi.spyOn(endpoints, 'conflicts').mockResolvedValue([clash]);
+        const decide = vi.spyOn(endpoints, 'recordDecision').mockResolvedValue({} as never);
+        const user = userEvent.setup();
+        renderApp('/requirements/r1?tab=consolidate');
+        expect(await screen.findByRole('radio', { name: 'Use Q-01 · Sam Secure' })).toBeInTheDocument();
+        await user.click(screen.getByRole('radio', { name: 'Decide something else' }));
+        await user.type(screen.getByLabelText('Rationale (kept in the decision log)'), 'Cost');
+        expect(screen.getByRole('button', { name: 'Record decision' })).toBeDisabled();
+        await user.type(screen.getByLabelText('Decision'), '5 years');
+        await user.click(screen.getByRole('button', { name: 'Record decision' }));
+        expect(decide).toHaveBeenCalledWith('r1', expect.objectContaining({ decision: '5 years', conflict_id: 'c1' }));
+      });
+
+      it('sends a follow-up to the person who answered, or dismisses with a reason', async () => {
+        vi.spyOn(endpoints, 'conflicts').mockResolvedValue([vague]);
+        const ask = vi.spyOn(endpoints, 'askFollowUp').mockResolvedValue(vague);
+        const dismiss = vi.spyOn(endpoints, 'dismissConflict').mockResolvedValue(vague);
+        const user = userEvent.setup();
+        renderApp('/requirements/r1?tab=consolidate');
+        await user.click(await screen.findByRole('button', { name: 'Send question' }));
+        expect(ask).toHaveBeenCalledWith('r1', 'c2', { text: 'What is the limit?', owner_id: 'u-sec' });
+        await user.click(await screen.findByRole('button', { name: 'Dismiss' }));
+        expect(screen.getByRole('button', { name: 'Dismiss with this reason' })).toBeDisabled();
+        await user.type(screen.getByLabelText('Why does this not matter?'), 'False alarm');
+        await user.click(screen.getByRole('button', { name: 'Dismiss with this reason' }));
+        expect(dismiss).toHaveBeenCalledWith('r1', 'c2', 'False alarm');
+      });
+
+      it('waits until every question is confirmed', async () => {
+        vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'confirmed'), question('q2', 'Q-02', 'open')]);
+        renderApp('/requirements/r1?tab=consolidate');
+        expect(await screen.findByRole('button', { name: 'Check answers' })).toBeDisabled();
+        expect(screen.getByText(/once every question is confirmed \(1 left\)/)).toBeInTheDocument();
+      });
     });
 
     it('opens an existing spec without asking the AI again', async () => {

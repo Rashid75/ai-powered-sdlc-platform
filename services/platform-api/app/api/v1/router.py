@@ -9,7 +9,6 @@ from app.modules.audit import api as audit_api
 from app.modules.dashboard import api as dashboard_api
 from app.modules.documents import api as documents_api
 from app.modules.identity import api as identity_api
-from app.modules.integrations import api as integrations_api
 from app.modules.notifications import api as notifications_api
 from app.modules.policies import api as policies_api
 from app.modules.projects import api as projects_api
@@ -31,7 +30,6 @@ api_v1_router.include_router(ai_providers_api.router)
 api_v1_router.include_router(agents_api.router)
 api_v1_router.include_router(documents_api.router)
 api_v1_router.include_router(workflows_api.router)
-api_v1_router.include_router(integrations_api.router)
 api_v1_router.include_router(dashboard_api.router)
 
 # Cross-module read hooks (registered here so modules never import each other's internals).

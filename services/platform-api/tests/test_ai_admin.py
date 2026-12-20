@@ -63,7 +63,7 @@ def test_every_change_needs_mfa(db_client: TestClient, team: Any) -> None:
 @pytest.mark.parametrize(
     ("extra", "message"),
     [
-        ({"secret_ref": "JIRA_TOKEN"}, "AI_<NAME>"),
+        ({"secret_ref": "OTHER_TOKEN"}, "AI_<NAME>"),
         ({"base_url": "https://user:pw@gw.example.test/v1"}, "no credentials"),
         ({"base_url": "https://gw.example.test:8443/v1"}, "port 443"),
         ({"base_url": "http://gw.example.test/v1"}, "https"),
@@ -218,23 +218,6 @@ def test_second_admin_is_notified(db_client: TestClient, team: Any) -> None:
         for n in db_client.get("/api/v1/me/notifications", headers=SECOND).json()["items"]
     ]
     assert any("needs a second administrator" in t for t in titles)
-
-
-def test_jira_cannot_use_an_ai_key(db_client: TestClient, team: Any) -> None:
-    pm = as_user("pm@example.test")
-    r = db_client.put(
-        f"/api/v1/projects/{team['project']}/integrations/jira",
-        headers=pm,
-        json={
-            "mode": "live",
-            "base_url": "https://jira.example.test",
-            "jira_project_key": "CBP",
-            "account_email": "svc@example.test",
-            "secret_ref": "AI_GATEWAY_TEST",
-        },
-    )
-    assert r.status_code == 422
-    assert "reserved for AI providers" in r.text
 
 
 # ---------------------------------------------------------------- unit level

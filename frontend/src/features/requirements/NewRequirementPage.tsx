@@ -1,4 +1,8 @@
-import UploadFileOutlined from '@mui/icons-material/UploadFileOutlined';
+import DescriptionOutlined from '@mui/icons-material/DescriptionOutlined';
+import EditNoteOutlined from '@mui/icons-material/EditNoteOutlined';
+import ForumOutlined from '@mui/icons-material/ForumOutlined';
+import SyncAltOutlined from '@mui/icons-material/SyncAltOutlined';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -16,28 +20,28 @@ import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { endpoints } from '../../shared/api/endpoints';
+import { describeError } from '../../shared/api/errors';
 import type { Template } from '../../shared/api/types';
 import { useApi } from '../../shared/api/useApi';
 import { ActionError, Loadable } from '../../shared/ui/common';
 import { humanize } from '../../shared/ui/format';
+import { muted } from '../../shared/ui/styles';
 import { useAction } from '../../shared/ui/useAction';
 import { RequireUser } from '../session/RequireUser';
 import { useSession } from '../session/useSession';
+import { AttachFiles } from './AttachFiles';
 import { FreeTextIntake } from './FreeTextIntake';
+import { analyseAndWait } from './shared';
 
-/** Intake methods from the mock. Free text (the default) and the form are enabled in this release. */
+/** Intake methods from the mock. Free text (the default) and the form are enabled in this release;
+ * a document can be attached to either. */
 const METHODS = [
-  { key: 'free_text', title: 'Free text', detail: 'Describe it; AI structures it', enabled: true },
-  { key: 'form', title: 'Form', detail: 'Fill in fields guided by a template', enabled: true },
-  { key: 'document', title: 'Upload document', detail: 'Extract from a BRD or spec', enabled: false },
-  { key: 'jira', title: 'Import from Jira', detail: 'Pull existing epics or issues', enabled: false },
-  { key: 'meeting', title: 'Meeting notes', detail: 'Paste a workshop summary', enabled: false },
+  { key: 'free_text', title: 'Free text', detail: 'Describe it; AI structures it', icon: EditNoteOutlined, enabled: true },
+  { key: 'form', title: 'Form', detail: 'Fill in fields guided by a template', icon: DescriptionOutlined, enabled: true },
+  { key: 'import', title: 'Import from a tool', detail: 'Pull existing work items', icon: SyncAltOutlined, enabled: false },
+  { key: 'meeting', title: 'Meeting notes', detail: 'Paste a workshop summary', icon: ForumOutlined, enabled: false },
 ] as const;
 type Method = 'free_text' | 'form';
-
-/** Matches the API's upload rules (documents module). */
-const ACCEPT = '.pdf,.docx,.txt,.md';
-const MAX_BYTES = 10 * 1024 * 1024;
 
 interface FormState {
   title: string;
@@ -53,7 +57,7 @@ function MethodCards({ method, onChange }: { method: Method; onChange: (m: Metho
     <Box
       role="radiogroup"
       aria-label="Intake method"
-      sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(5, 1fr)' } }}
+      sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' } }}
     >
       {METHODS.map((m) => {
         const selected = m.key === method;
@@ -62,9 +66,10 @@ function MethodCards({ method, onChange }: { method: Method; onChange: (m: Metho
             key={m.key}
             sx={{
               borderColor: selected ? 'primary.main' : 'divider',
-              borderWidth: selected ? 2 : 1,
-              bgcolor: selected ? 'rgba(15, 157, 138, 0.06)' : 'background.paper',
-              opacity: m.enabled ? 1 : 0.55,
+              // A ring rather than a thicker border, so choosing a card does not move its text.
+              boxShadow: (t) => (selected ? `0 0 0 1px ${t.palette.primary.main}` : 'none'),
+              bgcolor: selected ? 'primary.light' : 'background.paper',
+              opacity: m.enabled ? 1 : 0.6,
             }}
           >
             <CardActionArea
@@ -74,15 +79,15 @@ function MethodCards({ method, onChange }: { method: Method; onChange: (m: Metho
               aria-disabled={!m.enabled}
               disabled={!m.enabled}
               onClick={() => { if (m.key === 'free_text' || m.key === 'form') onChange(m.key); }}
-              sx={{ height: '100%', alignItems: 'flex-start' }}
+              sx={{ height: '100%', display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-start' }}
             >
-              <CardContent>
-                <Typography variant="h3" component="p">{m.title}</Typography>
-                <Typography variant="body2" color="text.secondary">{m.detail}</Typography>
-                {!m.enabled && (
-                  <Typography variant="caption" color="text.secondary">Later phase</Typography>
-                )}
-              </CardContent>
+              <Stack direction="row" spacing={1.5} sx={{ px: 2, py: 1.75 }}>
+                <m.icon aria-hidden fontSize="small" sx={{ mt: 0.25, color: selected ? 'primary.dark' : 'text.secondary' }} />
+                <div>
+                  <Typography sx={{ fontWeight: 600 }}>{m.title}</Typography>
+                  <Typography variant="body2" sx={muted}>{m.enabled ? m.detail : `${m.detail} · Later phase`}</Typography>
+                </div>
+              </Stack>
             </CardActionArea>
           </Card>
         );
@@ -100,10 +105,10 @@ function TemplateChecklist({ template, form }: { template: Template | undefined;
       <CardContent>
         <Typography variant="h3" component="h2">Template checklist</Typography>
         {!template ? (
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>Choose a template to see what it needs.</Typography>
+          <Typography variant="body2" sx={{ ...muted, mt: 1 }}>Choose a template to see what it needs.</Typography>
         ) : (
           <>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, mb: 1.5 }}>
+            <Typography variant="body2" sx={{ ...muted, mt: 0.5, mb: 1.5 }}>
               {template.name} requires these sections before approval.
             </Typography>
             <Stack spacing={1.25} component="ul" sx={{ listStyle: 'none', p: 0, m: 0 }}>
@@ -158,20 +163,12 @@ function NewRequirementForm() {
     title: '', template_id: '', priority: 'medium', target_release: '', business_objective: '', description: '',
   });
   const [files, setFiles] = useState<File[]>([]);
-  const [fileError, setFileError] = useState<string>();
   const action = useAction();
   const [phase, setPhase] = useState<string>();
   const active = (templates.data ?? []).filter((t) => t.is_active);
   const template = active.find((t) => t.id === form.template_id);
   const set = (key: keyof FormState) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
   const valid = projectId && template && form.title.trim().length >= 3 && form.description.trim().length >= 10;
-
-  const addFiles = (list: FileList | null) => {
-    const picked = Array.from(list ?? []);
-    const tooBig = picked.find((f) => f.size > MAX_BYTES);
-    setFileError(tooBig ? `${tooBig.name} is larger than 10 MB` : undefined);
-    setFiles([...files, ...picked.filter((f) => f.size <= MAX_BYTES)]);
-  };
 
   const create = (analyse: boolean) => {
     if (!template) return;
@@ -190,28 +187,24 @@ function NewRequirementForm() {
   const submit = (payload: Record<string, unknown>, files: File[], analyse: boolean) =>
     action.run(async () => {
       const req = await endpoints.createRequirement(projectId, payload);
-      // The requirement exists from here on; later steps send the user to the workspace on failure
-      // so nothing is lost and they can retry there.
+      // The requirement exists from here on: a file that fails is reported on the next screen.
+      const failedUploads: string[] = [];
       for (const file of files) {
+        setPhase(`Reading ${file.name}…`);
         try {
           await endpoints.uploadDocument(req.id, file);
-        } catch {
-          void navigate(`/requirements/${req.id}?tab=documents`);
-          return;
+        } catch (err) {
+          failedUploads.push(`${file.name} was not uploaded. ${describeError(err)}`);
         }
       }
+      if (failedUploads.length || (analyse && files.length)) {
+        // Only accepted statements are analysed, so they are chosen first.
+        void navigate(`/requirements/${req.id}?tab=review`, { state: { failedUploads } });
+        return;
+      }
       if (analyse) {
-        try {
-          setPhase('Running AI analysis…');
-          const run = await endpoints.runAgent(req.id, 'requirement_analyst');
-          // Wait (up to a minute) for the run to finish so the user lands on its result. If it is
-          // still going, the analysis screen keeps showing progress and polls by itself.
-          for (let i = 0; i < 60 && ['queued', 'running'].includes((await endpoints.agentRun(run.id)).status); i++) {
-            await new Promise((resolve) => window.setTimeout(resolve, 1000));
-          }
-        } catch {
-          // Either way the analysis screen shows the run's state, including a failure.
-        }
+        setPhase('Running AI analysis…');
+        await analyseAndWait(req.id);
         void navigate(`/requirements/${req.id}?tab=analysis`);
         return;
       }
@@ -220,14 +213,10 @@ function NewRequirementForm() {
 
   return (
     <Stack spacing={3}>
-      <div>
-        <Chip size="small" label="Stage 1 · Intake" sx={{ mb: 1.5, fontWeight: 600 }} />
-        <Typography variant="h1">New requirement</Typography>
-        <Typography color="text.secondary" sx={{ mt: 0.5 }}>
-          Choose how to bring the requirement in. AI keeps a link from every extracted item back to its source.
-        </Typography>
-      </div>
       <MethodCards method={method} onChange={setMethod} />
+      <Alert severity="warning">
+        Prototype: use dummy data only. Don’t enter customer, account or confidential company information.
+      </Alert>
       {method === 'free_text' ? (
         <Loadable state={projects}>
           {(page) => (
@@ -248,7 +237,9 @@ function NewRequirementForm() {
               onSubmit={(d, analyse) => void submit({
                 title: d.title, description: d.description, requirement_type: d.requirement_type, template_id: d.template.id,
                 intake_channel: 'free_text', priority: d.priority,
-              }, [], analyse)}
+              }, files, analyse)}
+              files={files}
+              onFiles={setFiles}
             />
           )}
         </Loadable>
@@ -256,7 +247,7 @@ function NewRequirementForm() {
       <Grid container spacing={3}>
         <Grid size={{ xs: 12, lg: 8 }}>
           <Card>
-            <CardContent sx={{ p: { xs: 2, md: 4 } }}>
+            <CardContent sx={{ p: { xs: 2, md: 3 } }}>
               <Loadable state={projects}>
                 {(page) => (
                   <Grid container spacing={2.5}>
@@ -290,26 +281,10 @@ function NewRequirementForm() {
                     </Grid>
                     <Grid size={12}>
                       <TextField fullWidth required multiline minRows={4} label="Description" value={form.description}
-                        onChange={set('description')} helperText="Use synthetic examples only. Never paste real customer or account data." />
+                        onChange={set('description')} />
                     </Grid>
                     <Grid size={12}>
-                      <Box
-                        component="label"
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}
-                        sx={{ display: 'flex', alignItems: 'center', gap: 2, p: 2.5, border: '1.5px dashed', borderColor: 'divider', borderRadius: 2, cursor: 'pointer', flexWrap: 'wrap' }}
-                      >
-                        <UploadFileOutlined color="action" />
-                        <Box sx={{ flexGrow: 1 }}>
-                          <Typography><strong>Drop supporting files or <Box component="span" sx={{ color: 'primary.main', textDecoration: 'underline' }}>browse</Box></strong></Typography>
-                          <Typography variant="body2" color="text.secondary">BRD or spec: PDF, Word, text or Markdown · up to 10 MB</Typography>
-                        </Box>
-                        {files.map((f) => <Chip key={f.name} size="small" color="success" variant="outlined" label={`${f.name} · attached`}
-                          onDelete={() => setFiles(files.filter((x) => x !== f))} />)}
-                        <input hidden type="file" multiple accept={ACCEPT} aria-label="Supporting files"
-                          onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-                      </Box>
-                      {fileError && <Typography variant="body2" color="error" sx={{ mt: 0.5 }}>{fileError}</Typography>}
+                      <AttachFiles files={files} onChange={setFiles} />
                     </Grid>
                   </Grid>
                 )}
@@ -329,7 +304,7 @@ function NewRequirementForm() {
                 {can('requirement.analyze') && (
                   <Button variant="contained" disabled={!valid || !can('requirement.create') || action.busy}
                     onClick={() => void create(true)}>
-                    {action.busy && phase ? phase : 'Submit for AI analysis'}
+                    {action.busy && phase ? phase : files.length ? 'Next: review document' : 'Submit for AI analysis'}
                   </Button>
                 )}
               </Stack>
@@ -350,8 +325,16 @@ function NewRequirementForm() {
 
 export function NewRequirementPage() {
   return (
-    <RequireUser>
-      <NewRequirementForm />
-    </RequireUser>
+    <Stack spacing={3} sx={{ maxWidth: 1280 }}>
+      <div>
+        <Typography variant="h1" gutterBottom>New requirement</Typography>
+        <Typography sx={muted}>
+          Choose how to bring the requirement in. AI keeps a link from every extracted item back to its source.
+        </Typography>
+      </div>
+      <RequireUser>
+        <NewRequirementForm />
+      </RequireUser>
+    </Stack>
   );
 }

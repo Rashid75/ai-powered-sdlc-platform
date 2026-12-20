@@ -57,6 +57,18 @@ export function Section({ title, subtitle, action, children }: {
   );
 }
 
+/** Title bar of a card whose content runs edge to edge (lists, tables). */
+export function PanelHeader({ title, count, action }: { title: string; count?: string; action?: ReactNode }) {
+  return (
+    <Stack direction="row" sx={{ alignItems: 'center', gap: 1, px: 2.5, minHeight: 56, borderBottom: 1, borderColor: 'divider' }}>
+      <Typography variant="h3" component="h2">{title}</Typography>
+      {count && <Typography variant="body2" sx={{ color: 'text.secondary' }}>{count}</Typography>}
+      <Box sx={{ flexGrow: 1 }} />
+      {action}
+    </Stack>
+  );
+}
+
 export function Loadable<T>({ state, children }: { state: ApiState<T>; children: (data: T) => ReactNode }) {
   if (state.error) return <Alert severity="error">{describeError(state.error)}</Alert>;
   if (state.data === undefined)
@@ -74,6 +86,16 @@ export function ActionError({ error }: { error?: string }) {
       {error}
     </Alert>
   ) : null;
+}
+
+/** What a card shows when it has nothing to list, and what would fill it. */
+export function EmptyState({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <Box sx={{ px: 2.5, py: 5, textAlign: 'center' }}>
+      <Typography variant="h3" component="p">{title}</Typography>
+      {children && <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>{children}</Typography>}
+    </Box>
+  );
 }
 
 export function Empty({ children }: { children: ReactNode }) {

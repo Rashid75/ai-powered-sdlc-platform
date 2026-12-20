@@ -113,7 +113,12 @@ def evaluate_gate(session: Session, req: RequirementSummary) -> list[Check]:
             "conflicts",
             "No open stakeholder conflicts",
             counts.open_conflicts == 0,
-            f"{counts.open_conflicts} open conflicts",
+            f"{counts.open_conflicts} open conflicts"
+            + (
+                f"; {counts.open_ai_warnings} AI warnings about the answers not reviewed"
+                if counts.open_ai_warnings
+                else ""
+            ),
         ),
         Check(
             "stakeholders",

@@ -12,9 +12,9 @@ from pydantic import BaseModel
 from app.modules.agents import heuristics
 from app.modules.agents.outputs import (
     AnalysisOutput,
+    AnswerCheckOutput,
     GenerationOutput,
     QualityOutput,
-    StakeholderOutput,
 )
 
 GUARDRAILS = (
@@ -97,22 +97,44 @@ AGENTS: dict[str, AgentDefinition] = {
             heuristic=heuristics.analyse,
         ),
         AgentDefinition(
-            key="stakeholder_analyst",
-            name="Stakeholder Analyst",
-            description="Suggests stakeholders by impact and spots conflicting answers.",
-            task="stakeholder_analysis",
-            prompt_version="stakeholder-v1",
+            key="answer_checker",
+            name="Answer Checker",
+            description="Compares the confirmed answers and warns about contradictions and "
+            "decisions nobody has made yet.",
+            task="answer_check",
+            prompt_version="answer-check-v2",
             context_tools=(
                 "read_requirement",
-                "read_template",
-                "read_project_team",
-                "read_questions",
+                "read_confirmed_answers",
+                "read_decisions",
+                "read_answer_warnings",
             ),
-            authority_flag="suggest_stakeholders",
-            instructions="Suggest project members (by user_id from read_project_team only) whose "
-            "role is impacted, with a reason. Flag conflicts where answers disagree.",
-            output_model=StakeholderOutput,
-            heuristic=heuristics.stakeholders,
+            authority_flag=None,
+            instructions="Every answer in read_confirmed_answers was confirmed on its own. Check "
+            "them together, before a specification is written from them, for two problems only:\n"
+            "- conflicts: two or more answers that cannot all be true (different limits, dates, "
+            "people, formats or rules for the same thing). Give one position per answer, with "
+            "its question_key and what it says on the point. Different detail, different "
+            "subjects, a general rule with its exception, or one answer saying more than "
+            "another are NOT conflicts. Read the numbers with care: a limit per download and "
+            "how far back data goes are two different things. Compare every pair of answers, and "
+            "cite the two that really clash.\n"
+            "- undecided: an answer that leaves open what its question asks. Go through the "
+            "answers one by one and ask: does this answer the question? Report it when it puts "
+            "the decision off ('to be agreed', 'the standard limit' without a value, 'we will "
+            "check with legal'), and also when it does not answer at all: placeholder or "
+            "meaningless text, a remark such as 'looks good', or a reply about something else. "
+            "That it was confirmed does not make it an answer. Quote "
+            "the words that leave it open and write one clear follow_up_question "
+            "that would settle it. Something clearly put out of scope is decided. Do not list "
+            "details you would merely like to know, or a point another answer settles. Two "
+            "answers that disagree are a conflict, never an undecided point.\n"
+            "Both lists are often empty, and that is a good result: report only what a careful "
+            "analyst would stop for. Skip anything a recorded decision settles or that "
+            "read_answer_warnings already lists, whatever its status. Never choose a side. "
+            "Write for a business reader.",
+            output_model=AnswerCheckOutput,
+            heuristic=heuristics.check_answers,
         ),
         AgentDefinition(
             key="requirement_engineer",
@@ -120,7 +142,7 @@ AGENTS: dict[str, AgentDefinition] = {
             description="Drafts business rules, user stories with acceptance criteria, NFRs, "
             "constraints and edge cases from confirmed inputs.",
             task="requirement_generation",
-            prompt_version="engineer-v2",
+            prompt_version="engineer-v3",
             context_tools=(
                 "read_requirement",
                 "read_template",
@@ -131,7 +153,8 @@ AGENTS: dict[str, AgentDefinition] = {
             authority_flag="generate_drafts",
             instructions="Turn the description, the confirmed answers (each question's final "
             "answer) and the decisions into a complete specification a delivery team can build "
-            "and test from. Read the existing items first and never repeat one.\n"
+            "and test from. Read the existing items first and never repeat one. Where a decision "
+            "and an answer disagree, follow the decision.\n"
             "Cover everything the confirmed answers say, using every item type that applies:\n"
             "- user_story: one per distinct user goal (separate stories for genuinely different "
             "actions, outcomes or users, not one story for the whole feature).\n"
@@ -164,7 +187,7 @@ AGENTS: dict[str, AgentDefinition] = {
             description="Scores completeness, clarity, testability, consistency, traceability "
             "and confirmation, and lists issues.",
             task="quality_check",
-            prompt_version="quality-v2",
+            prompt_version="quality-v3",
             context_tools=("read_requirement", "read_template", "read_items", "read_trace_links"),
             authority_flag=None,
             instructions="Score the specification as it stands at the end of the requirement "
@@ -175,7 +198,7 @@ AGENTS: dict[str, AgentDefinition] = {
             "its key) in given/when/then form, and every nfr has a measurable target.\n"
             "- consistency: no two items contradict or repeat each other.\n"
             "- traceability: each item cites at least one source (source_count above 0) and each "
-            "acceptance criterion has a parent_key. Trace links to tests or Jira issues are "
+            "acceptance criterion has a parent_key. Trace links to tests or delivery items are "
             "created at handoff, so an empty list of them is expected now and is not an issue.\n"
             "- confirmation: items are confirmed by a person; unconfirmed ones lower it.\n"
             "List concrete issues a person can act on, each naming the item key it is about "

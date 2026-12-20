@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -7,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import BusinessRuleError
+from app.modules.agents.registry import AGENTS
 from app.modules.ai_providers import adapters
 from app.modules.ai_providers.models import UsageRecord
 from app.modules.projects.models import Project
@@ -58,7 +60,7 @@ def test_agents_are_listed_with_explicit_tools(db_client: TestClient, team: Any)
     agents = db_client.get("/api/v1/agents", headers=BA).json()
     assert {a["key"] for a in agents} == {
         "requirement_analyst",
-        "stakeholder_analyst",
+        "answer_checker",
         "requirement_engineer",
         "quality_checker",
     }
@@ -134,16 +136,176 @@ def test_requester_cannot_confirm_own_ai_suggestions(
     assert rejected.status_code == 200
 
 
-def test_quality_and_stakeholder_agents(db_client: TestClient, team: Any, req: Any) -> None:
+def test_quality_agent(db_client: TestClient, team: Any, req: Any) -> None:
     _run(db_client, req, "requirement_engineer")
     _run(db_client, req, "quality_checker")
     reports = db_client.get(f"/api/v1/requirements/{req['id']}/quality", headers=BA).json()
     assert len(reports) == 1
     assert reports[0]["overall_score"] < 80  # nothing confirmed yet
-    _run(db_client, req, "stakeholder_analyst")
-    overview = db_client.get(f"/api/v1/requirements/{req['id']}/stakeholders", headers=BA).json()
-    assert overview["assignments"]
-    assert all(a["status"] == "suggested" for a in overview["assignments"])
+
+
+def _confirm_answer(client: TestClient, team: Any, req: Any, text: str, answer: str) -> Any:
+    """A question sent to the PO, answered and confirmed by the requirement owner (the BA)."""
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    q = client.post(base, headers=BA, json={"text": text, "owner_id": str(team["po"])}).json()
+    client.post(f"{base}/send", headers=BA, json={"question_ids": [q["id"]]})
+    _finish_answer(client, req, q["id"], answer)
+    return q
+
+
+def _finish_answer(client: TestClient, req: Any, qid: str, answer: str) -> None:
+    url = f"/api/v1/requirements/{req['id']}/questions/{qid}"
+    assert client.post(f"{url}/answers", headers=PO, json={"body": answer}).status_code == 201
+    assert client.post(f"{url}/send-for-review", headers=PO).status_code == 200
+    assert client.post(f"{url}/final-answer/draft", headers=BA).status_code == 200
+    r = client.post(f"{url}/confirm-question", headers=BA, json={"final_answer": answer})
+    assert r.status_code == 200, r.text
+
+
+def _ai_says(monkeypatch: pytest.MonkeyPatch, **output: Any) -> None:
+    """Make the answer checker return this output (the heuristic stands in for the model)."""
+    out = {"summary": "Checked.", "conflicts": [], "undecided": [], **output}
+    agent = replace(AGENTS["answer_checker"], heuristic=lambda ctx: out)
+    monkeypatch.setitem(AGENTS, "answer_checker", agent)
+
+
+def _conflict(*positions: tuple[str, str], title: str = "How far back?") -> dict[str, Any]:
+    return {
+        "title": title,
+        "description": "Both cannot be true.",
+        "positions": [{"question_key": k, "position": p} for k, p in positions],
+    }
+
+
+def test_answer_checker_needs_every_answer_confirmed(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    none_yet = _run(db_client, req, "answer_checker")
+    assert none_yet.status_code == 409
+    assert "no confirmed answers" in none_yet.json()["error"]["message"]
+    _confirm_answer(db_client, team, req, "Daily limit?", "SAR 50,000")
+    db_client.post(
+        f"/api/v1/requirements/{req['id']}/questions", headers=BA, json={"text": "Which formats?"}
+    )
+    assert (
+        "Confirm every answer" in _run(db_client, req, "answer_checker").json()["error"]["message"]
+    )
+
+
+def test_answer_checker_offline_finds_undecided_wording_and_a_follow_up_settles_it(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}"
+    _confirm_answer(db_client, team, req, "Daily limit?", "To be agreed with compliance.")
+    _confirm_answer(db_client, team, req, "Which currency?", "SAR only")
+    assert _run(db_client, req, "answer_checker").status_code == 202
+    assert _latest(db_client, req)["status"] == "succeeded", _latest(db_client, req)["error"]
+    [w] = db_client.get(f"{base}/conflicts", headers=BA).json()
+    assert (w["kind"], w["status"], w["origin"]) == ("undecided", "open", "ai")
+    # A follow-up is a real question: sent now, and the spec waits for it.
+    url = f"{base}/conflicts/{w['id']}"
+    body = {"text": "What is the daily limit in SAR?", "owner_id": str(team["compliance"])}
+    assert db_client.post(f"{url}/follow-up", headers=PO, json={}).status_code == 422
+    dev = as_user("dev@example.test")
+    assert db_client.post(f"{url}/follow-up", headers=dev, json=body).status_code == 403
+    outsider = {**body, "owner_id": str(team["outsider"])}
+    assert db_client.post(f"{url}/follow-up", headers=BA, json=outsider).status_code == 422
+    decision = {"title": "Limit", "decision": "SAR 1", "conflict_id": w["id"]}
+    assert db_client.post(f"{base}/decisions", headers=BA, json=decision).status_code == 409
+    done = db_client.post(f"{url}/follow-up", headers=BA, json=body)
+    assert done.status_code == 200, done.text
+    assert done.json()["status"] == "resolved"
+    asked = {q["id"]: q for q in db_client.get(f"{base}/questions", headers=BA).json()}[
+        done.json()["follow_up_question_id"]
+    ]
+    assert (asked["status"], asked["owner_id"]) == ("open", str(team["compliance"]))
+    assert asked["is_mandatory"]
+    assert _run(db_client, req, "answer_checker").status_code == 409
+    assert db_client.post(f"{url}/follow-up", headers=BA, json=body).status_code == 409
+
+
+def test_answer_checker_conflicts_are_warnings_a_person_settles(
+    db_client: TestClient, team: Any, req: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}"
+    first = _confirm_answer(db_client, team, req, "How far back?", "7 years")
+    _confirm_answer(db_client, team, req, "Maximum period?", "Only the last 3 years")
+    _confirm_answer(db_client, team, req, "Which currency?", "SAR only")
+    real = _conflict(("Q-01", "7 years"), ("Q-02", "3 years"))
+    _ai_says(
+        monkeypatch,
+        conflicts=[
+            real,
+            _conflict(("Q-01", "7 years"), ("Q-99", "Invented"), title="Unknown question"),
+            _conflict(("Q-03", "SAR"), ("Q-03", "Also SAR"), title="One question only"),
+        ],
+    )
+    _run(db_client, req, "answer_checker")
+    assert "Stored 1 possible conflicts" in _latest(db_client, req)["summary"]
+    [w] = db_client.get(f"{base}/conflicts", headers=BA).json()
+    assert [p["question_key"] for p in w["positions"]] == ["Q-01", "Q-02"]
+    assert w["positions"][0]["user_id"] == str(team["po"])
+
+    def gate() -> dict[str, Any]:
+        checks = db_client.get(f"{base}/gate", headers=BA).json()
+        checks = checks["checks"] if isinstance(checks, dict) else checks
+        return next(c for c in checks if c["key"] == "conflicts")
+
+    # An AI warning never blocks approval, but the gate says it was not looked at.
+    assert gate()["passed"]
+    assert "1 AI warnings" in gate()["detail"]
+    url = f"{base}/conflicts/{w['id']}"
+    dev = as_user("dev@example.test")
+    assert (
+        db_client.post(f"{url}/dismiss", headers=dev, json={"reason": "False alarm"}).status_code
+        == 403
+    )
+    assert db_client.post(f"{url}/dismiss", headers=BA, json={"reason": ""}).status_code == 422
+    body = {"text": "Which one is it?", "owner_id": str(team["po"])}
+    assert db_client.post(f"{url}/follow-up", headers=BA, json=body).status_code == 409
+    done = db_client.post(f"{url}/dismiss", headers=BA, json={"reason": "Different things"})
+    assert done.status_code == 200, done.text
+    assert (done.json()["status"], done.json()["resolution_note"]) == (
+        "dismissed",
+        "Different things",
+    )
+    # Checking again does not bring a dismissed warning back...
+    _run(db_client, req, "answer_checker")
+    assert len(db_client.get(f"{base}/conflicts", headers=BA).json()) == 1
+    # ...until one of its answers changes.
+    reopen = f"{base}/questions/{first['id']}/reopen"
+    assert db_client.post(reopen, headers=BA, json={"reason": "Check again"}).status_code == 200
+    _finish_answer(db_client, req, first["id"], "10 years")
+    _run(db_client, req, "answer_checker")
+    rows = db_client.get(f"{base}/conflicts", headers=BA).json()
+    assert [c["status"] for c in rows] == ["dismissed", "open"]
+    # A decision settles it.
+    d = {
+        "title": "Period",
+        "decision": "3 years",
+        "rationale": "Cost",
+        "conflict_id": rows[1]["id"],
+    }
+    assert db_client.post(f"{base}/decisions", headers=BA, json=d).status_code == 201
+    assert "AI warnings" not in gate()["detail"]
+
+
+def test_open_warnings_are_replaced_when_their_answer_changed(
+    db_client: TestClient, team: Any, req: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}"
+    first = _confirm_answer(db_client, team, req, "How far back?", "7 years")
+    _confirm_answer(db_client, team, req, "Maximum period?", "3 years")
+    _ai_says(monkeypatch, conflicts=[_conflict(("Q-01", "7 years"), ("Q-02", "3 years"))])
+    _run(db_client, req, "answer_checker")
+    reopen = f"{base}/questions/{first['id']}/reopen"
+    db_client.post(reopen, headers=BA, json={"reason": "Align with Q-02"})
+    _finish_answer(db_client, req, first["id"], "3 years")
+    _ai_says(monkeypatch)
+    _run(db_client, req, "answer_checker")
+    [w] = db_client.get(f"{base}/conflicts", headers=BA).json()
+    assert w["status"] == "dismissed"
+    assert "answer changed" in w["resolution_note"].lower()
 
 
 def test_run_permissions_and_authority(db_client: TestClient, team: Any, req: Any) -> None:
@@ -392,7 +554,7 @@ def test_detail_items_with_other_field_names_are_kept() -> None:
     }
 
 
-def test_traceability_counts_sources_and_parent_stories_not_jira_links() -> None:
+def test_traceability_counts_sources_and_parent_stories_not_trace_links() -> None:
     from app.modules.agents import heuristics
 
     def item(key: str, kind: str, sources: int, parent: str | None = None) -> dict[str, Any]:
@@ -418,7 +580,7 @@ def test_traceability_counts_sources_and_parent_stories_not_jira_links() -> None
                 item("AC-002", "acceptance_criterion", 1),  # no parent story
                 item("BR-01", "business_rule", 0),  # cites nothing
             ],
-            "read_trace_links": [],  # no Jira links yet: not held against the spec
+            "read_trace_links": [],  # no delivery links yet: not held against the spec
         }
     )
     trace = next(d for d in out["dimensions"] if d["name"] == "traceability")

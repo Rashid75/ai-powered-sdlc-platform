@@ -8,7 +8,6 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.modules.identity import contracts as identity
 from app.modules.policies import contracts as policies
 from app.modules.projects import contracts as projects
 from app.modules.requirements import contracts as requirements
@@ -66,16 +65,16 @@ def read_questions(session: Session, rid: UUID) -> list[dict[str, Any]]:
     return [q.model_dump(mode="json") for q in stakeholders.questions_with_answers(session, rid)]
 
 
+def read_confirmed_answers(session: Session, rid: UUID) -> list[dict[str, str]]:
+    return stakeholders.confirmed_answers(session, rid)
+
+
+def read_answer_warnings(session: Session, rid: UUID) -> list[dict[str, Any]]:
+    return stakeholders.answer_warnings(session, rid)
+
+
 def read_decisions(session: Session, rid: UUID) -> list[dict[str, str]]:
     return stakeholders.decisions_text(session, rid)
-
-
-def read_project_team(session: Session, rid: UUID) -> list[dict[str, Any]]:
-    r = requirements.load_requirement(session, rid)
-    return [
-        {"user_id": str(u.id), "name": u.display_name, "roles": roles}
-        for u, roles in identity.project_members(session, r.project_id)
-    ]
 
 
 def read_trace_links(session: Session, rid: UUID) -> list[dict[str, Any]]:
@@ -98,8 +97,9 @@ TOOLS: dict[str, Tool] = {
     "read_items": read_items,
     "read_findings": read_findings,
     "read_questions": read_questions,
+    "read_confirmed_answers": read_confirmed_answers,
+    "read_answer_warnings": read_answer_warnings,
     "read_decisions": read_decisions,
-    "read_project_team": read_project_team,
     "read_trace_links": read_trace_links,
 }
 

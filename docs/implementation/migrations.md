@@ -20,7 +20,7 @@ run and `test_models_match_migrations` fails on any model/migration drift.
 | `0012_seed_local_ai` | `ai_providers` | local heuristic provider and routes | [4–5](stage-4-5-ai-and-agents.md) |
 | `0013_documents` | `documents` | documents, blobs, statements | [6](stage-6-7-requirement-mvp.md) |
 | `0014_workflows` | `workflows` | transitions, reviews, handoffs | [6](stage-6-7-requirement-mvp.md) |
-| `0015_integrations` | `integrations` | Jira connections, external links, sync jobs | [6](stage-6-7-requirement-mvp.md) |
+| `0015_integrations` | `integrations` | Jira connections, external links, sync jobs (removed by 0025) | [6](stage-6-7-requirement-mvp.md) |
 | `0016_finding_title` | `requirements` | findings.title for the AI analysis screen | [6](stage-6-7-requirement-mvp.md) |
 | `0017_simplify_stakeholder_roles` | `policies` | templates v+1 with business-requirement-phase roles only | [8](stage-8-business-requirement-screens.md) |
 | `0018_review_rounds` | `workflows` | reviews.kind (review / signoff), reviews.checklist | [8](stage-8-business-requirement-screens.md) |

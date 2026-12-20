@@ -50,7 +50,7 @@ class StatementOut(BaseModel):
 class AcceptIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    statement_ids: list[UUID] = Field(min_length=1, max_length=200)
+    statement_ids: list[UUID] = Field(min_length=1, max_length=400)
     type_overrides: dict[UUID, ItemKind] = Field(default_factory=dict)
 
 

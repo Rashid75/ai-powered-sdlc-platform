@@ -69,6 +69,16 @@ def list_documents(
     return _out(session, docs)
 
 
+@router.post("/documents/{document_id}/retry")
+def retry(
+    document_id: UUID,
+    actor: CurrentActor,
+    session: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DocumentOut:
+    return _out(session, [service.retry(session, settings, actor, document_id)])[0]
+
+
 @router.get("/documents/{document_id}/download")
 def download(document_id: UUID, actor: CurrentActor, session: DbSession) -> Response:
     doc = service._visible_doc(session, actor, document_id)

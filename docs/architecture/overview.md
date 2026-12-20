@@ -19,7 +19,7 @@ Living document — updated whenever a phase changes the architecture.
                                                            │ PostgreSQL (one server,         │
                                                            │  one schema per module)         │
                                                            └─────────────────────────────────┘
-       Later (only when justified): AI providers (via ai_providers module only), Jira/Teams
+       Later (only when justified): AI providers (via ai_providers module only), a delivery tool/Teams
        (via integrations module only), background workers, object storage, vector search.
 ```
 

@@ -34,7 +34,7 @@ const HEURISTIC: AIModel = {
 };
 const GW_MODEL: AIModel = { ...HEURISTIC, id: 'm-gw', provider_id: 'p-gw', model_id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5' };
 const routesTo = (model: AIModel, provider: AIProvider): AIRoute[] =>
-  ['requirement_analysis', 'stakeholder_analysis', 'requirement_generation', 'quality_check', 'document_extraction'].map((task) => ({
+  ['requirement_analysis', 'answer_check', 'requirement_generation', 'quality_check', 'document_extraction'].map((task) => ({
     task, model_pk: model.id, model_name: model.display_name, provider_name: provider.name, provider_kind: provider.kind,
     max_classification: provider.max_classification, is_enabled: true,
   }));
@@ -63,7 +63,8 @@ describe('AI providers admin', () => {
     signIn(['ai.configure']);
     renderApp('/admin/ai');
     expect(await screen.findByText(/No external model is connected/)).toBeInTheDocument();
-    const providers = screen.getByRole('table', { name: 'Providers' });
+    await userEvent.click(screen.getByRole('tab', { name: 'Providers and models' }));
+    const providers = await screen.findByRole('list', { name: 'Providers' });
     expect(within(providers).getByText('APP_SECRET_AI_KSA_GATEWAY missing')).toBeInTheDocument();
     // The server has not allowed the key to be sent to the gateway's host.
     expect(within(providers).getByText('gw.example.test not allowed')).toBeInTheDocument();
@@ -76,6 +77,7 @@ describe('AI providers admin', () => {
     const create = vi.spyOn(endpoints, 'createAiProvider').mockResolvedValue(GATEWAY);
     const user = userEvent.setup();
     renderApp('/admin/ai');
+    await user.click(await screen.findByRole('tab', { name: 'Providers and models' }));
     await user.click(await screen.findByRole('button', { name: '+ Add provider' }));
     const dialog = screen.getByRole('dialog');
     await user.type(within(dialog).getByLabelText('Name'), 'KSA gateway');
@@ -140,6 +142,32 @@ describe('AI providers admin', () => {
     renderApp('/admin/ai');
     expect(await screen.findByText(/signed in without multi-factor authentication/)).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Approve' })).toBeDisabled();
+  });
+
+  it('opens the tab in the link: usage totals and past decisions', async () => {
+    signIn(['ai.configure']);
+    vi.mocked(endpoints.aiUsage).mockResolvedValue({
+      month_tokens: 1500, monthly_token_limit: 2000,
+      rows: [
+        { task: 'quality_check', provider_kind: 'openai_compatible', model_id: 'small', calls: 2, input_tokens: 100, output_tokens: 50, cost_usd: '0.25', blocked_or_failed: 1 },
+        { task: 'answer_check', provider_kind: 'openai_compatible', model_id: 'large', calls: 3, input_tokens: 1000, output_tokens: 350, cost_usd: '1.50', blocked_or_failed: 0 },
+      ],
+    });
+    vi.mocked(endpoints.aiChanges).mockResolvedValue([
+      { ...REQUEST, status: 'rejected', decided_by_name: 'Alex Admin', decision_note: 'No DPIA yet' },
+    ]);
+    const user = userEvent.setup();
+    renderApp('/admin/ai?tab=usage');
+    expect(await screen.findByText('1,500 of 2,000 tokens allowed this month')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Monthly limit used' })).toHaveAttribute('aria-valuenow', '75');
+    expect(screen.getByText('$1.75')).toBeInTheDocument();
+    // The heaviest use comes first.
+    expect(within(screen.getByRole('table', { name: 'AI usage' })).getAllByRole('row')[1]).toHaveTextContent('Answer check');
+
+    // Nothing is pending, so the approval card is not shown; the decision is in the history.
+    expect(screen.queryByText('Changes waiting for a second administrator')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Approval history' }));
+    expect(screen.getByRole('table', { name: 'Approval history' })).toHaveTextContent('Reason: No DPIA yet');
   });
 
   it('is not shown to people without ai.configure', async () => {

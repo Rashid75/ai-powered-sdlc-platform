@@ -9,7 +9,7 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
@@ -356,36 +356,6 @@ def trace_links(session: Session, requirement_id: UUID) -> list[dict[str, Any]]:
     ]
 
 
-def add_external_trace(
-    session: Session, actor: Actor, requirement_id: UUID, item_id: UUID, external_key: str
-) -> None:
-    """Record ``item implements <external issue>`` (used by the Jira sync)."""
-    from app.modules.requirements.models import TraceLink
-
-    exists = session.scalar(
-        select(func.count())
-        .select_from(TraceLink)
-        .where(
-            TraceLink.from_item_id == item_id,
-            TraceLink.target_kind == "external_issue",
-            TraceLink.target_ref == external_key,
-        )
-    )
-    if not exists:
-        session.add(
-            TraceLink(
-                requirement_id=requirement_id,
-                from_item_id=item_id,
-                target_kind="external_issue",
-                target_ref=external_key,
-                link_type="implements",
-                created_by=actor.id,
-                updated_by=actor.id,
-            )
-        )
-        session.flush()
-
-
 def recompute_completeness(session: Session, requirement_id: UUID) -> int:
     return service.recompute_completeness(session, _load(session, requirement_id))
 
@@ -400,27 +370,3 @@ def validate_item_body(item_type: str, body: dict[str, Any]) -> dict[str, Any]:
     from app.modules.requirements.schemas import validate_body
 
     return validate_body(item_type, body)
-
-
-def create_requirement(
-    session: Session,
-    actor: Actor,
-    project_id: UUID,
-    *,
-    title: str,
-    description: str,
-    requirement_type: str,
-    intake_channel: str,
-) -> RequirementSummary:
-    """Create a requirement through the normal rules (permission, template, audit)."""
-    from app.modules.requirements.schemas import RequirementCreate
-
-    data = RequirementCreate.model_validate(
-        {
-            "title": title,
-            "description": description,
-            "requirement_type": requirement_type,
-            "intake_channel": intake_channel,
-        }
-    )
-    return _req(service.create(session, actor, project_id, data))

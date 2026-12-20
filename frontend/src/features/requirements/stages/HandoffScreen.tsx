@@ -51,7 +51,8 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
   const n = (t: string) => live.filter((i) => i.item_type === t).length;
   const stories = live.filter((i) => i.item_type === 'user_story');
   const withAc = stories.filter((s) => live.some((i) => i.parent_id === s.id)).length;
-  const traced = data.trace.filter((r) => !r.gap).length;
+  // Tests are linked in a later phase, so only a story without criteria counts as untraced here.
+  const untraced = data.trace.filter((r) => !r.criterion_key).length;
   const assumptions = live.filter((i) => i.item_type === 'assumption');
   const handedOff = data.handoffs.length > 0;
   const lines: Line[] = [
@@ -59,8 +60,8 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
     { label: 'NFRs and constraints', detail: `${n('nfr')} NFRs, ${n('constraint')} constraints`, state: 'ok', open: 'generate' },
     { label: 'Business rules and edge cases', detail: `${n('business_rule')} rules, ${n('edge_case')} edge cases`, state: 'ok', open: 'generate' },
     { label: 'Decision log', detail: `${data.decisions.length} decisions`, state: 'ok', open: 'consolidate' },
-    { label: 'Traceability', detail: `${traced} of ${data.trace.length} rows traced`, state: 'ok', open: 'trace' },
-    { label: 'Jira epics and stories', detail: 'Not connected yet; not required to hand off', state: 'later' },
+    { label: 'Traceability', detail: untraced > 0 ? `${untraced} ${untraced === 1 ? 'story has' : 'stories have'} no acceptance criteria` : 'Stories linked to their acceptance criteria; tests come in a later phase', state: untraced > 0 ? 'missing' : 'ok', open: 'trace' },
+    { label: 'Delivery tool', detail: 'Not connected yet; not required to hand off', state: 'later' },
   ];
   if (!req.is_locked || req.status !== 'approved') {
     return (
@@ -102,8 +103,8 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
                 ? <Typography variant="body2" color="text.secondary">No open assumptions.</Typography>
                 : assumptions.map((a) => <Typography key={a.id} variant="body2">{a.key} · {a.title}</Typography>)}
             </Section>
-            <LaterPanel title="Jira sync">
-              Creating epics and stories in Jira will be added in a later phase. The baseline and package are complete without it.
+            <LaterPanel title="Delivery tool">
+              Sending the approved stories to a delivery tool will be added in a later phase. The baseline and package are complete without it.
             </LaterPanel>
           </Stack>
         </Grid>

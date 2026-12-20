@@ -47,22 +47,28 @@ class AnalysisOutput(_Out):
     questions: list[DraftQuestion] = Field(max_length=30)
 
 
-class StakeholderSuggestion(_Out):
-    user_id: str
-    role: str
-    reason: Str
+class AnswerPosition(_Out):
+    question_key: str
+    position: Str = Field(description="What this answer says on the point, in its own words")
 
 
-class ConflictSuggestion(_Out):
+class AnswerConflict(_Out):
     title: Short
-    description: Str
-    question_keys: list[str]
+    description: Str = Field(description="Why both cannot be true")
+    positions: list[AnswerPosition] = Field(max_length=6)
 
 
-class StakeholderOutput(_Out):
+class UndecidedPoint(_Out):
+    title: Short
+    description: Str = Field(description="What the answer leaves open, quoting it")
+    question_key: str
+    follow_up_question: Str
+
+
+class AnswerCheckOutput(_Out):
     summary: Str
-    suggestions: list[StakeholderSuggestion] = Field(max_length=30)
-    conflicts: list[ConflictSuggestion] = Field(max_length=10)
+    conflicts: list[AnswerConflict] = Field(max_length=10)
+    undecided: list[UndecidedPoint] = Field(max_length=10)
 
 
 class SourceRef(_Out):

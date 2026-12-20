@@ -84,6 +84,7 @@ export function findNavLabel(pathname: string): string | undefined {
   if (pathname.startsWith('/requirements/')) return 'Requirement workspace';
   if (pathname.startsWith('/projects/')) return 'Project';
   if (pathname === '/admin/ai') return 'AI providers';
+  if (pathname === '/notifications') return 'Notifications';
   for (const section of NAVIGATION) {
     for (const item of section.items) {
       if (item.enabled && item.path === pathname) {

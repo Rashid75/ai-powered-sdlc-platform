@@ -22,7 +22,7 @@ export function StageFooter({ summary, children }: { summary?: ReactNode; childr
   );
 }
 
-/** A control for an external tool (Jira, calendar, email/Teams) that is shown but not built yet.
+/** A control for an external tool (delivery tool, calendar, email/Teams) that is shown but not built yet.
  * Nothing in the phase depends on it. */
 export function ComingLater({ label, ...rest }: { label: string } & ButtonProps) {
   return (

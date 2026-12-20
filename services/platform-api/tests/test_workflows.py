@@ -241,6 +241,8 @@ def test_inbox_and_dashboard(db_client: TestClient, ready_req: Any) -> None:
     _submit(db_client, base)
     tasks = db_client.get("/api/v1/me/tasks", headers=PO).json()
     assert [t["kind"] for t in tasks["items"]] == ["sign_off"]
+    title = db_client.get(base, headers=PO).json()["title"]
+    assert tasks["items"][0]["requirement_title"] == title
     dash = db_client.get("/api/v1/dashboard", headers=BA).json()
     assert dash["awaiting_sign_off"] == 1
     assert dash["recent"][0]["quality"] is not None

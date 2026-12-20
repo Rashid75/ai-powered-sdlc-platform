@@ -1,4 +1,6 @@
-import type { Requirement } from '../../shared/api/types';
+import { endpoints } from '../../shared/api/endpoints';
+import { ApiError } from '../../shared/api/errors';
+import type { AgentRun, Requirement } from '../../shared/api/types';
 
 export const STAGES = [
   'intake',
@@ -149,5 +151,31 @@ export async function advanceTo(
 ) {
   if (STAGES.indexOf(req.stage) < STAGES.indexOf(stage) && STAGES.indexOf(stage) < 7) {
     await move(req.id, stage, reason);
+  }
+}
+
+/** Start an agent and wait until it has finished. Throws `${failed}: <why>` when it fails. */
+export async function runAgentToEnd(reqId: string, agentKey: string, failed: string): Promise<AgentRun> {
+  let run = await endpoints.runAgent(reqId, agentKey);
+  while (['queued', 'running'].includes(run.status)) {
+    await new Promise((done) => window.setTimeout(done, 1500));
+    run = await endpoints.agentRun(run.id);
+  }
+  if (run.status !== 'succeeded') {
+    throw new ApiError(0, 'agent_failed', `${failed}: ${run.error ?? 'no reason given'}`, null, null);
+  }
+  return run;
+}
+
+/** Start the Requirement Analyst and wait (up to a minute) so the user lands on its result. Never
+ * throws: the analysis screen shows the run's state, including a failure, and keeps polling. */
+export async function analyseAndWait(reqId: string): Promise<void> {
+  try {
+    const run = await endpoints.runAgent(reqId, 'requirement_analyst');
+    for (let i = 0; i < 60 && ['queued', 'running'].includes((await endpoints.agentRun(run.id)).status); i++) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1000));
+    }
+  } catch {
+    // Shown on the analysis screen.
   }
 }

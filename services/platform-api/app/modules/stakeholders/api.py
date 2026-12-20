@@ -28,7 +28,9 @@ from app.modules.stakeholders.schemas import (
     ConflictOut,
     DecisionIn,
     DecisionOut,
+    DismissIn,
     FinalDraftEdit,
+    FollowUpIn,
     QuestionCreate,
     QuestionOut,
     QuestionUpdate,
@@ -148,7 +150,9 @@ def overview(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> S
         mandatory_open=sum(1 for q in active if q.is_mandatory),
         overdue=sum(1 for q in qs if q.status == "open" and q.due_date and q.due_date < today),
         open_conflicts=sum(
-            1 for c in service.conflicts(session, requirement_id) if c.status == "open"
+            1
+            for c in service.conflicts(session, requirement_id)
+            if c.status == "open" and c.kind == "conflict"
         ),
     )
 
@@ -369,6 +373,32 @@ def create_conflict(
     requirement_id: UUID, data: ConflictIn, actor: CurrentActor, session: DbSession
 ) -> ConflictOut:
     return ConflictOut.model_validate(service.create_conflict(session, actor, requirement_id, data))
+
+
+@router.post(f"{R}/conflicts/{{conflict_id}}/dismiss")
+def dismiss_conflict(
+    requirement_id: UUID,
+    conflict_id: UUID,
+    data: DismissIn,
+    actor: CurrentActor,
+    session: DbSession,
+) -> ConflictOut:
+    return ConflictOut.model_validate(
+        service.dismiss_conflict(session, actor, requirement_id, conflict_id, data.reason)
+    )
+
+
+@router.post(f"{R}/conflicts/{{conflict_id}}/follow-up")
+def ask_follow_up(
+    requirement_id: UUID,
+    conflict_id: UUID,
+    data: FollowUpIn,
+    actor: CurrentActor,
+    session: DbSession,
+) -> ConflictOut:
+    return ConflictOut.model_validate(
+        service.ask_follow_up(session, actor, requirement_id, conflict_id, data)
+    )
 
 
 @router.get(f"{R}/decisions")

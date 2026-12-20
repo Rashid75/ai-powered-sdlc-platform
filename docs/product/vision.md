@@ -53,7 +53,7 @@ data**, not only as a PDF.
 | Traceability | Requirement → story → acceptance criterion → test → issue → code. |
 | Provider independence | Switching AI provider or model is configuration, not a rewrite. |
 | Gradual automation | Start with AI assistance; extend AI authority only after validation. |
-| Integrate, don't replace | Jira stays the execution tracker; Confluence, Teams and GitHub are integrated. |
+| Integrate, don't replace | The delivery tool stays the execution tracker (to be chosen); Confluence, Teams and GitHub are integrated. |
 | Measured value | Success is shown with metrics against baselines, not assumed. |
 
 ## Lessons from the industry benchmark
@@ -66,7 +66,7 @@ GitLab). Lessons we apply:
 3. **Keep humans involved** — approval for important decisions and deliverables.
 4. **Use specialised agents** — each with one clear responsibility.
 5. **Maintain traceability** — requirements to designs, tasks, code and tests.
-6. **Integrate existing tools** — Jira, GitHub, documentation.
+6. **Integrate existing tools** — a delivery tool, GitHub, documentation.
 7. **Make agents reusable** — reusable agents, prompts, templates and workflows.
 8. **Measure AI quality** — accuracy and usefulness of AI output.
 9. **Control AI costs** — model choice by task, caching, usage limits.
@@ -84,7 +84,7 @@ records the data needed for both from the start.
 | Losing context across stages | Project knowledge base; structured handoff package |
 | Agent coordination | Standard input/output schemas; deterministic orchestrator |
 | Security and privacy | Access control, approved models, data protection, prompt-injection defences |
-| Integration complexity | Start with document upload and Jira; expand gradually |
+| Integration complexity | Start with document upload; add a delivery tool later; expand gradually |
 | AI cost | Task-based model selection, caching, limits, per-task cost tracking |
 | Adoption | Involve real BAs, POs and developers in early pilots |
 | Measuring success | Quality, rework, time saved and adoption — not speed alone |

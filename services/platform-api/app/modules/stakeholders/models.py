@@ -157,16 +157,20 @@ class Decision(AuditedEntity, Base):
 
 
 class Conflict(AuditedEntity, Base):
-    """Two or more stakeholders disagree; resolved only by a recorded human decision."""
+    """A problem across the answers: two or more disagree ("conflict", settled by a recorded human
+    decision), or a confirmed answer leaves a decision open ("undecided", settled by a follow-up
+    question). The Answer Checker raises both as warnings a person may dismiss with a reason."""
 
     __tablename__ = "conflicts"
     __table_args__ = (
-        CheckConstraint("status IN ('open', 'resolved')", name="status"),
+        CheckConstraint("status IN ('open', 'resolved', 'dismissed')", name="status"),
+        CheckConstraint("kind IN ('conflict', 'undecided')", name="kind"),
         {"schema": SCHEMA},
     )
 
     requirement_id: Mapped[UUID] = _uuid(index=True)
     project_id: Mapped[UUID] = _uuid(index=True)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False, server_default="conflict")
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     positions: Mapped[list[dict[str, Any]]] = mapped_column(
@@ -179,6 +183,10 @@ class Conflict(AuditedEntity, Base):
     origin: Mapped[str] = mapped_column(String(10), nullable=False)
     agent_run_id: Mapped[UUID | None] = _uuid(nullable=True)
     decision_id: Mapped[UUID | None] = _uuid(nullable=True)
+    # Undecided points: the question the AI suggests asking, and the one that was sent.
+    suggested_question: Mapped[str | None] = mapped_column(Text)
+    follow_up_question_id: Mapped[UUID | None] = _uuid(nullable=True)
+    resolution_note: Mapped[str | None] = mapped_column(Text)
 
 
 class Comment(AuditedEntity, Base):

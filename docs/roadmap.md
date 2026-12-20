@@ -77,7 +77,7 @@ Matches the "build first" scope in [requirement-phase.md](product/requirement-ph
 | 6.7 | Quality Checker agent | ✅ |
 | 6.8 | Role-based review and approval gate | ✅ |
 | 6.9 | Versioning and baseline | ✅ |
-| 6.10 | Jira sync and handoff package | ✅ (simulated mode tested; live Jira untested) |
+| 6.10 | Handoff package; delivery tool sync | ✅ handoff; Jira removed 2026-12-20, delivery tool to be chosen |
 
 ## Stage 7 — Advanced Requirement Management
 
