@@ -405,7 +405,7 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
       renderApp('/requirements/r1?tab=consolidate');
 
       await user.click(await screen.findByRole('button', { name: 'Open specification' }));
-      expect(await screen.findByRole('tab', { name: /User stories · 1/ })).toBeInTheDocument();
+      expect(await screen.findByRole('tab', { name: 'User stories' })).toBeInTheDocument();
       expect(start).not.toHaveBeenCalled();
     });
   });
@@ -595,6 +595,38 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     expect(await screen.findByRole('button', { name: 'Submit answer' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Send for review' }));
     expect(send).toHaveBeenCalledWith('r1', 'q1');
+  });
+
+  it('lets the requirement owner save their own answer as final, with no review', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open', {
+      owner_id: 'u-ba', owner_name: 'Bilal Analyst', confirmer_id: 'u-ba', confirmer_name: 'Bilal Analyst',
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const final = vi.spyOn(endpoints, 'answerAsFinal').mockResolvedValue({} as never);
+    const answer = vi.spyOn(endpoints, 'answer');
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q1');
+
+    await user.type(await screen.findByRole('textbox', { name: 'Answer' }), 'SAR 50,000 a day.');
+    expect(screen.queryByRole('button', { name: 'Send for review' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Submit answer' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save as final answer' }));
+    expect(final).toHaveBeenCalledWith('r1', 'q1', 'SAR 50,000 a day.', '', false);
+    expect(answer).not.toHaveBeenCalled();
+  });
+
+  it('keeps the review step when someone else confirms the owner\'s answer', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open', {
+      owner_id: 'u-ba', owner_name: 'Bilal Analyst', confirmer_id: 'u-pm', confirmer_name: 'Paula Manager',
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    renderApp('/requirements/r1?tab=discovery&q=q1');
+
+    expect(await screen.findByRole('button', { name: 'Submit answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send for review' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save as final answer' })).not.toBeInTheDocument();
   });
 
   it('lets any member reply to an answer', async () => {

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.modules.identity import auth, repository, service
-from app.modules.identity.permissions import Permission, Role
+from app.modules.identity.permissions import PROJECT_ROLE_PERMISSIONS, Permission, Role
 from app.shared.actor import Actor
 from app.shared.db.session import DbSession
 
@@ -55,6 +55,13 @@ def set_project_gate(check: Callable[[Session, UUID], bool]) -> None:
 
 def project_roles(session: Session, actor: Actor, project_id: UUID) -> frozenset[str]:
     return service.project_roles_of(session, actor, project_id)
+
+
+def project_roles_with(permission: Permission) -> frozenset[str]:
+    """The project roles that grant ``permission``."""
+    return frozenset(
+        r.value for r, perms in PROJECT_ROLE_PERMISSIONS.items() if permission in perms
+    )
 
 
 def user_project_roles(session: Session, user_id: UUID, project_id: UUID) -> frozenset[str]:

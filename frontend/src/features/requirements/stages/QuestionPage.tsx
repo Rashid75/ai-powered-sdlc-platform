@@ -28,7 +28,9 @@ import { ComingLater, Facts } from './parts';
 /** Gaps the AI leaves where only the person knows the fact. */
 const GAP = /\[\s*confirm\b[^\]]*\]/gi;
 
-function AnswerForm({ q, reqId, onDone }: { q: Question; reqId: string; onDone: () => void }) {
+/** With `final`, the requirement owner answers their own question: nobody else would review
+ * it, so saving the answer confirms it as the final answer. */
+function AnswerForm({ q, reqId, onDone, final = false }: { q: Question; reqId: string; onDone: () => void; final?: boolean }) {
   const [option, setOption] = useState('');
   const [body, setBody] = useState('');
   const [assist, setAssist] = useState<AnswerAssist | null>(null);
@@ -77,11 +79,17 @@ function AnswerForm({ q, reqId, onDone }: { q: Question; reqId: string; onDone: 
         </Button>
         <ComingLater label="Attach evidence" />
         <Button variant="contained" sx={{ ml: 'auto' }} disabled={action.busy || body.trim().length === 0 || gaps.length > 0}
-          onClick={() => void action.run(() => endpoints.answer(reqId, q.id, body.trim(), option, assist !== null),
+          onClick={() => void action.run(
+            () => (final ? endpoints.answerAsFinal : endpoints.answer)(reqId, q.id, body.trim(), option, assist !== null),
             () => { setBody(''); setOption(''); setAssist(null); onDone(); })}>
-          Submit answer
+          {final ? 'Save as final answer' : 'Submit answer'}
         </Button>
       </Stack>
+      {final && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+          You own this requirement, so no one else reviews your answer: it is confirmed when you save it. You can reopen it later.
+        </Typography>
+      )}
     </Section>
   );
 }
@@ -377,6 +385,8 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
   const answerable = q.status === 'open';
   const isAssignee = q.owner_id === me?.user.id;
   const canAnswer = answerable && isAssignee;
+  // The requirement owner answering their own question: there is no one else to review it.
+  const selfConfirm = canAnswer && confirmerId === me?.user.id;
   // Once sent, only the requirement's owner hands a question to someone else.
   const canReassign = manage && (q.status === 'draft' || req.owner_id === me?.user.id);
   return (
@@ -396,7 +406,7 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
               </Stack>
               <Typography variant="body2" color="text.secondary"><strong>Why we ask:</strong> {q.rationale ?? 'Needed to complete the requirement.'}</Typography>
             </Section>
-            {canAnswer && <AnswerForm q={q} reqId={req.id} onDone={refresh} />}
+            {canAnswer && <AnswerForm q={q} reqId={req.id} onDone={refresh} final={selfConfirm} />}
             {isAssignee && q.status === 'answered' && (
               <Alert severity="success">Sent for review. {confirmerName} confirms the final answer, or reopens it for you.</Alert>
             )}
@@ -455,7 +465,7 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
             {manage && isOwner && !['confirmed', 'closed'].includes(q.status) && <DueDate q={q} req={req} onDone={refresh} />}
           </Section>
           <ReopenHistory q={q} isAssignee={isAssignee} />
-          {canAnswer && (
+          {canAnswer && !selfConfirm && (
             <Section title="Review">
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
                 {q.answers.length === 0

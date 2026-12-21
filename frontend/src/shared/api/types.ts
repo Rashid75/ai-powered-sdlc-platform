@@ -283,6 +283,15 @@ export interface AnalysisView {
   questions: { drafts: number; mandatory: number; optional: number; sections: string[] };
 }
 
+/** What stands between the generated specification and sign-off (Generate screen). */
+export interface Confirmation {
+  total: number;
+  pending: number;
+  /** Who can confirm at least one pending item (never whoever ran the AI behind all of them). */
+  people: { user_id: string; name: string; roles: string[] }[];
+  min_quality_score: number;
+}
+
 export interface QualityReport {
   id: Uuid;
   version_label: string;

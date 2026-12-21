@@ -7,13 +7,73 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from app.modules.identity import contracts as identity
-from app.modules.identity.contracts import CurrentActor
+from app.modules.identity.contracts import CurrentActor, Permission
+from app.modules.policies import contracts as policies
 from app.modules.requirements import contracts as requirements
 from app.modules.stakeholders import contracts as stakeholders
 from app.modules.workflows import contracts as workflows
 from app.shared.db.session import DbSession
 
 router = APIRouter(tags=["dashboard"])
+
+UNCONFIRMED = ("draft", "ai_suggestion")
+
+
+class Confirmer(BaseModel):
+    user_id: UUID
+    name: str
+    roles: list[str]
+
+
+class Confirmation(BaseModel):
+    """What stands between the generated specification and sign-off, for the Generate screen."""
+
+    total: int
+    pending: int
+    # People who can confirm at least one pending item: project members whose role allows
+    # confirming, minus whoever started the AI run behind every item they could take. Those
+    # involved in the requirement (owner, assigned stakeholders) come first; others only when
+    # none of them can.
+    people: list[Confirmer]
+    min_quality_score: int
+
+
+def _pending(items: list[requirements.ItemSummary]) -> list[requirements.ItemSummary]:
+    return [i for i in items if i.confirmation_state in UNCONFIRMED]
+
+
+def _confirmers(
+    session: DbSession,
+    req: requirements.RequirementSummary,
+    pending: list[requirements.ItemSummary],
+) -> list[Confirmer]:
+    if not pending:
+        return []
+    allowed = identity.project_roles_with(Permission.REQUIREMENT_CONFIRM)
+    involved = {req.owner_id, *stakeholders.assigned_user_ids(session, req.id)}
+    found: list[tuple[bool, Confirmer]] = []
+    for user, roles in identity.project_members(session, req.project_id):
+        if not user.is_active or not set(roles) & allowed:
+            continue
+        if all(i.origin == "ai" and i.created_by == user.id for i in pending):
+            continue
+        found.append(
+            (user.id in involved, Confirmer(user_id=user.id, name=user.display_name, roles=roles))
+        )
+    return [c for near, c in found if near] or [c for _, c in found]
+
+
+@router.get("/requirements/{requirement_id}/confirmation")
+def confirmation(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> Confirmation:
+    req = requirements.get_requirement(session, actor, requirement_id)
+    items = requirements.list_items(session, req.id)
+    pending = _pending(items)
+    return Confirmation(
+        total=len(items),
+        pending=len(pending),
+        people=_confirmers(session, req, pending),
+        min_quality_score=policies.get_template(session, req.template_id).min_quality_score,
+    )
 
 
 class Task(BaseModel):
@@ -59,13 +119,10 @@ class Dashboard(BaseModel):
 def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
     questions = stakeholders.open_questions_for_user(session, actor.id)
     reviews = workflows.pending_reviews_for_user(session, actor.id)
-    owned = [
-        r
-        for r in requirements.requirements_for_projects(
-            session, identity.accessible_project_ids(session, actor)
-        )
-        if r.owner_id == actor.id
-    ]
+    visible = requirements.requirements_for_projects(
+        session, identity.accessible_project_ids(session, actor)
+    )
+    owned = [r for r in visible if r.owner_id == actor.id]
     reqs = requirements.requirements_by_ids(
         session, [q.requirement_id for q in questions] + [r.requirement_id for r in reviews]
     )
@@ -104,7 +161,7 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     requirement_title=req.title,
                     title=f"{q.key}: {q.text[:140]}",
                     due_date=q.due_date,
-                    link=f"/requirements/{req.id}?tab=questions",
+                    link=f"/requirements/{req.id}?tab=questions&q={q.id}",
                 )
             )
     for req in owned:
@@ -131,20 +188,22 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     link=f"/requirements/{req.id}?tab=questions",
                 )
             )
-        pending = sum(
-            1
-            for i in requirements.list_items(session, req.id)
-            if i.confirmation_state in ("draft", "ai_suggestion")
-        )
-        if pending and not req.is_locked:
+    # Confirming AI items goes to the people who can do it (not whoever ran the AI), so the
+    # task may land on someone who does not own the requirement.
+    for req in visible:
+        if req.is_locked or req.status in ("in_review", "approved", "rejected"):
+            continue
+        pending = _pending(requirements.list_items(session, req.id))
+        if pending and any(c.user_id == actor.id for c in _confirmers(session, req, pending)):
+            mine = sum(1 for i in pending if not (i.origin == "ai" and i.created_by == actor.id))
             tasks.append(
                 Task(
                     kind="confirm_items",
                     requirement_id=req.id,
                     requirement_key=req.key,
                     requirement_title=req.title,
-                    title=f"{req.key}: {pending} items awaiting confirmation",
-                    link=f"/requirements/{req.id}?tab=items",
+                    title=f"{req.key}: {mine} items for you to confirm",
+                    link=f"/requirements/{req.id}?tab=generate",
                 )
             )
     return Tasks(total=len(tasks), items=tasks)

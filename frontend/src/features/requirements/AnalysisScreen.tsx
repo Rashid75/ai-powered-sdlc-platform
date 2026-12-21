@@ -61,7 +61,7 @@ function FindingRow({ finding, req, can, onChanged }: { finding: Finding } & Tab
           {finding.title && <Typography variant="body2" color="text.secondary">{finding.text}</Typography>}
           {finding.question_key && (
             <Typography variant="caption" color="text.secondary">
-              Question {finding.question_key} drafted · <RouterLink to="?tab=stakeholders">assign and send on Stakeholders</RouterLink>
+              Question {finding.question_key} drafted
             </Typography>
           )}
         </Box>

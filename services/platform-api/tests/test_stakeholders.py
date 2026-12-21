@@ -540,3 +540,60 @@ def test_only_the_requirement_owner_sets_a_question_due_date(
     assert any("due date is now" in n["title"] for n in _unread(db_client, "security@example.test"))
     cleared = db_client.patch(f"{base}/{q['id']}", headers=BA, json={"due_date": None})
     assert cleared.json()["due_date"] is None
+
+
+def test_the_owner_answering_their_own_question_confirms_it_directly(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    # The BA owns the requirement, sent the question and is asked it: nobody else would review
+    # it, so the answer is final at once.
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    q = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["ba"])}
+    ).json()
+    db_client.post(f"{base}/send", headers=BA, json={"question_ids": [q["id"]]})
+    url = f"{base}/{q['id']}"
+    gap = db_client.post(f"{url}/answers/final", headers=BA, json={"body": "[confirm: limit]"})
+    assert gap.status_code == 422
+    ok = db_client.post(f"{url}/answers/final", headers=BA, json={"body": "SAR 50,000"})
+    assert ok.status_code == 200, ok.text
+    done = ok.json()
+    assert done["status"] == "confirmed"
+    assert done["final_answer"] == "SAR 50,000"
+    assert done["final_answer_ai_drafted"] is False
+    assert [a["body"] for a in done["answers"]] == ["SAR 50,000"]
+    again = db_client.post(f"{url}/answers/final", headers=BA, json={"body": "SAR 60,000"})
+    assert again.status_code == 409
+    # The owner can still reopen it, and then answer again in one step.
+    reopened = db_client.post(f"{url}/reopen", headers=BA, json={"reason": "Limit changed"})
+    assert reopened.status_code == 200, reopened.text
+    redo = db_client.post(f"{url}/answers/final", headers=BA, json={"body": "SAR 60,000"})
+    assert redo.json()["final_answer"] == "SAR 60,000"
+
+
+def test_only_the_owner_with_no_other_confirmer_answers_as_final(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    po, pm = as_user("po@example.test"), as_user("pm@example.test")
+    # Someone else's question: the assignee is not the owner.
+    theirs = db_client.post(
+        base, headers=BA, json={"text": "Who approves?", "owner_id": str(team["po"])}
+    ).json()
+    # The owner's question, but the PM sent it, so the PM confirms.
+    mine = db_client.post(
+        base, headers=BA, json={"text": "Daily limit?", "owner_id": str(team["ba"])}
+    ).json()
+    db_client.post(f"{base}/send", headers=BA, json={"question_ids": [theirs["id"]]})
+    db_client.post(f"{base}/send", headers=pm, json={"question_ids": [mine["id"]]})
+    body = {"body": "An answer"}
+    assert (
+        db_client.post(f"{base}/{theirs['id']}/answers/final", headers=po, json=body).status_code
+        == 403
+    )
+    assert (
+        db_client.post(f"{base}/{mine['id']}/answers/final", headers=BA, json=body).status_code
+        == 403
+    )
+    # Nothing was saved by the refused calls.
+    assert all(not q["answers"] for q in db_client.get(base, headers=BA).json())

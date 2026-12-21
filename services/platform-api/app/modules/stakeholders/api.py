@@ -272,6 +272,15 @@ def answer(
     )
 
 
+@router.post(f"{R}/questions/{{question_id}}/answers/final")
+def answer_as_final(
+    requirement_id: UUID, question_id: UUID, data: AnswerIn, actor: CurrentActor, session: DbSession
+) -> QuestionOut:
+    """The requirement owner answers their own question: saved and confirmed in one step."""
+    q = service.answer_as_final(session, actor, requirement_id, question_id, data)
+    return _questions_out(session, [q])[0]
+
+
 @router.post(f"{R}/questions/{{question_id}}/answers/assist")
 def assist_answer(
     requirement_id: UUID,

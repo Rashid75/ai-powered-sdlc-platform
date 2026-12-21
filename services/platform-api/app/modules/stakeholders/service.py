@@ -821,6 +821,38 @@ def assist_answer(
     )
 
 
+def answer_as_final(
+    session: Session, actor: Actor, req_id: UUID, question_id: UUID, data: AnswerIn
+) -> Question:
+    """The requirement owner answers a question assigned to themselves: nobody else would
+    review it, so the answer is saved and confirmed as the final answer in one step. Not when
+    someone else confirms it (a reviewer who raised it in review). Audited as self-confirmed;
+    the owner can reopen it like any confirmed question."""
+    req = _req(session, actor, req_id, Permission.QUESTION_ANSWER)
+    q = _question(session, req, question_id)
+    if q.owner_id != actor.id or confirmer_of(q, req.owner_id) != actor.id:
+        raise ForbiddenError(
+            f"Only the requirement owner answering their own question can confirm {q.key} directly"
+        )
+    a = answer(session, actor, req_id, question_id, data)
+    text = f"{a.selected_option}: {a.body}" if a.selected_option else a.body
+    _clear_draft(q)
+    _set_final(q, actor, text, ai_drafted=False)
+    session.flush()
+    requirements.resolve_findings_for_question(session, actor, q.id)
+    _audit(
+        session,
+        actor,
+        req,
+        "question.confirmed",
+        "question",
+        q.id,
+        f"{q.key} answered and confirmed by the requirement owner",
+        metadata={"ai_drafted": False, "self_answered": True, "ai_assisted": a.ai_assisted},
+    )
+    return q
+
+
 def send_for_review(session: Session, actor: Actor, req_id: UUID, question_id: UUID) -> Question:
     """The assignee is done answering: the question goes to the requirement owner for review
     (AI draft of the final answer, then confirm or reopen)."""

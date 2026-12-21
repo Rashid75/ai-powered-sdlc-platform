@@ -9,6 +9,7 @@ import type {
   AgentRun,
   AnalysisView,
   AnswerAssist,
+  Confirmation,
   Assignment,
   AuthConfig,
   ChangeRequest,
@@ -112,6 +113,7 @@ export const endpoints = {
   requirement: (id: string) => get<Requirement>(r(id)),
   updateRequirement: (id: string, body: Record<string, unknown>) => patch<Requirement>(r(id), body),
   items: (id: string) => get<Item[]>(`${r(id)}/items`),
+  confirmation: (id: string) => get<Confirmation>(`${r(id)}/confirmation`),
   createItem: (id: string, body: Record<string, unknown>) => post<Item>(`${r(id)}/items`, body),
   updateItem: (id: string, itemId: string, body: Record<string, unknown>) => patch<Item>(`${r(id)}/items/${itemId}`, body),
   confirmItems: (id: string, itemIds: string[], note?: string) =>
@@ -144,6 +146,9 @@ export const endpoints = {
   sendQuestions: (id: string, ids: string[]) => post(`${r(id)}/questions/send`, { question_ids: ids }),
   answer: (id: string, qid: string, body: string, selectedOption?: string, aiAssisted = false) =>
     post(`${r(id)}/questions/${qid}/answers`, { body, selected_option: selectedOption || undefined, ai_assisted: aiAssisted }),
+  /** Requirement owner answering their own question: saved and confirmed in one step. */
+  answerAsFinal: (id: string, qid: string, body: string, selectedOption?: string, aiAssisted = false) =>
+    post<Question>(`${r(id)}/questions/${qid}/answers/final`, { body, selected_option: selectedOption || undefined, ai_assisted: aiAssisted }),
   /** Assignee: an AI draft of their answer from their notes and the requirement (not saved). */
   assistAnswer: (id: string, qid: string, notes: string) =>
     post<AnswerAssist>(`${r(id)}/questions/${qid}/answers/assist`, { notes }),

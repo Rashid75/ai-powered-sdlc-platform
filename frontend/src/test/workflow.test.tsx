@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -116,6 +116,131 @@ describe('Requirement workflow screens', () => {
     await user.click(done);
     expect(resolve).toHaveBeenCalledWith('r1', 'c1', true, 'Renamed it');
   });
+  it('guides the confirmer on Generate: progress, who confirms, and one list to confirm', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    const item = (id: string, key: string, type: string, extra: Partial<Item> = {}): Item => ({
+      id, item_type: type, key, title: `Item ${key}`, body: { detail: `Text of ${key}` }, section: null,
+      confirmation_state: 'ai_suggestion', origin: 'ai', parent_id: null, confidence: 0.8,
+      confirmed_by_name: null, created_by: 'u-ba', sources: [], ...extra,
+    });
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'draft', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue([
+      item('i1', 'BR-01', 'business_rule'), item('i2', 'NFR-001', 'nfr', { body: { target: 'Under 10 s' } }),
+      item('i3', 'ASM-001', 'assumption', { confirmation_state: 'stakeholder_confirmed' }),
+    ]);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'confirmation').mockResolvedValue({
+      total: 3, pending: 2, min_quality_score: 80,
+      people: [
+        { user_id: 'u-po', name: 'Omar Owner', roles: ['product_owner'] },
+        { user_id: 'u-qa', name: 'Quinn Tester', roles: ['qa_engineer'] },
+      ],
+    });
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.confirm', 'requirement.edit']);
+    const confirm = vi.spyOn(endpoints, 'confirmItems').mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=generate');
+
+    const guide = await screen.findByLabelText('Next step');
+    expect(guide).toHaveTextContent('Next step: confirm the generated items');
+    expect(guide).toHaveTextContent('Items confirmed · 1 of 3');
+    expect(guide).toHaveTextContent('Quality score · not checked (sign-off needs 80)');
+    expect(guide).toHaveTextContent('Quinn Tester (qa engineer)');
+
+    await user.click(within(guide).getByRole('button', { name: 'Review and confirm items (2)' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm the generated items' });
+    expect(within(dialog).getByText('Target: Under 10 s')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Confirm NFR-001' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Confirm (1)' }));
+    expect(confirm).toHaveBeenCalledWith('r1', ['i1']);
+  });
+
+  it('confirms a whole tab at once and keeps large confirm lists folded and searchable', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    const rule = (n: number, createdBy = 'u-ba'): Item => ({
+      id: `r${n}`, item_type: 'business_rule', key: `BR-${String(n).padStart(2, '0')}`, title: `Rule ${n}`,
+      body: { detail: n === 7 ? 'Keep audit records for 7 years' : `Rule text ${n}` }, section: null,
+      confirmation_state: 'ai_suggestion', origin: 'ai', parent_id: null, confidence: 0.8,
+      confirmed_by_name: null, created_by: createdBy, sources: [],
+    });
+    const items = [...Array.from({ length: 9 }, (_, n) => rule(n + 1)), rule(10, 'u-po')];
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'draft', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue(items);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'confirmation').mockResolvedValue({ total: 10, pending: 10, min_quality_score: 80, people: [] });
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.confirm', 'requirement.edit']);
+    const confirm = vi.spyOn(endpoints, 'confirmItems').mockResolvedValue([]);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=generate');
+
+    // The tab's Confirm all leaves out the one from the person's own AI run.
+    await user.click(await screen.findByRole('tab', { name: 'Requirements, rules & edge cases' }));
+    expect(screen.getByText(/1 from your own AI run stay for someone else/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Confirm all (9)' }));
+    expect(confirm).toHaveBeenLastCalledWith('r1', items.slice(0, 9).map((i) => i.id));
+
+    // Ten items: the dialog starts with its groups folded, and a search opens the matches.
+    await user.click(screen.getByRole('button', { name: 'Review and confirm items (9)' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Confirm the generated items' });
+    const group = within(dialog).getByRole('button', { name: /Business rules/ });
+    expect(group).toHaveAttribute('aria-expanded', 'false');
+    expect(within(dialog).queryByRole('checkbox', { name: 'Confirm BR-01' })).not.toBeInTheDocument();
+    await user.type(within(dialog).getByRole('textbox', { name: 'Find items' }), 'audit');
+    expect(within(dialog).getByRole('checkbox', { name: 'Confirm BR-07' })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('checkbox', { name: 'Confirm BR-01' })).not.toBeInTheDocument();
+  });
+
+  it('shows the quality check running from the click until the new score arrives', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'draft', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([]);
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit', 'requirement.analyze']);
+    // Starting the run never answers here, so the screen stays in its loading state.
+    const start = vi.spyOn(endpoints, 'runAgent').mockReturnValue(new Promise(() => undefined));
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=generate');
+
+    await user.click(await screen.findByRole('button', { name: 'Re-run check' }));
+    expect(start).toHaveBeenCalledWith('r1', 'quality_checker');
+    expect(screen.getAllByRole('button', { name: 'Checking…' })[0]).toBeDisabled();
+    expect(screen.getByRole('tab', { name: 'Quality' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('The Quality Checker is scoring the specification');
+  });
+
+  it('tells whoever ran the AI who else must confirm, with no confirm button', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'ba@example.test');
+    vi.mocked(endpoints.me).mockResolvedValue({
+      user: { id: 'u-ba', email: 'ba@example.test', display_name: 'Bilal Analyst', job_title: null, global_roles: [] },
+      permissions: [], memberships: [], mfa_verified: false, auth_method: 'dev',
+    });
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'draft', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue([{
+      id: 'i1', item_type: 'business_rule', key: 'BR-01', title: 'Rule', body: { detail: 'A rule' }, section: null,
+      confirmation_state: 'ai_suggestion', origin: 'ai', parent_id: null, confidence: 0.8,
+      confirmed_by_name: null, created_by: 'u-ba', sources: [],
+    }]);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'confirmation').mockResolvedValue({
+      total: 1, pending: 1, min_quality_score: 80, people: [{ user_id: 'u-po', name: 'Omar Owner', roles: ['product_owner'] }],
+    });
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.confirm', 'requirement.edit']);
+    renderApp('/requirements/r1?tab=generate');
+
+    const guide = await screen.findByLabelText('Next step');
+    expect(guide).toHaveTextContent('You ran the AI, so you cannot confirm its suggestions.');
+    expect(guide).toHaveTextContent('Who can confirm: Omar Owner (product owner). They see it in My tasks.');
+    expect(within(guide).queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('blocks confirming suggestions from an AI run you started', async () => {
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
     const item = (id: string, key: string, createdBy: string): Item => ({

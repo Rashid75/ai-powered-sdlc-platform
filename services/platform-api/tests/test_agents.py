@@ -588,3 +588,52 @@ def test_traceability_counts_sources_and_parent_stories_not_trace_links() -> Non
     assert trace["comment"] == "2/4 items cite their source"
     flagged = {i["item_key"] for i in out["issues"] if i["text"] == "Cites no source or story"}
     assert flagged == {"AC-002", "BR-01"}
+
+
+def test_confirmation_says_who_can_confirm_and_routes_the_task(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    # The BA owns the requirement and ran the AI, so cannot confirm its suggestions. The
+    # product owner, assigned as a stakeholder, is the one to ask, and gets the task.
+    _run(db_client, req, "requirement_engineer")
+    url = f"/api/v1/requirements/{req['id']}"
+    db_client.post(
+        f"{url}/stakeholders",
+        headers=BA,
+        json={"user_id": str(team["po"]), "role": "product_owner"},
+    )
+    conf = db_client.get(f"{url}/confirmation", headers=BA).json()
+    assert conf["pending"] == conf["total"] > 0
+    assert conf["min_quality_score"] == 85  # the payment workflow template's minimum
+    assert [p["user_id"] for p in conf["people"]] == [str(team["po"])]
+    assert conf["people"][0]["roles"] == ["product_owner"]
+
+    def confirm_tasks(headers: dict[str, str]) -> list[dict[str, Any]]:
+        tasks = db_client.get("/api/v1/me/tasks", headers=headers).json()["items"]
+        return [t for t in tasks if t["kind"] == "confirm_items"]
+
+    assert confirm_tasks(BA) == []
+    [task] = confirm_tasks(PO)
+    assert task["link"] == f"/requirements/{req['id']}?tab=generate"
+    assert task["title"].endswith(f"{conf['total']} items for you to confirm")
+    assert confirm_tasks(as_user("qa@example.test")) == []
+
+    ids = [i["id"] for i in db_client.get(f"{url}/items", headers=PO).json()]
+    assert (
+        db_client.post(f"{url}/items/confirm", headers=PO, json={"item_ids": ids}).status_code
+        == 200
+    )
+    done = db_client.get(f"{url}/confirmation", headers=BA).json()
+    assert (done["pending"], done["people"]) == (0, [])
+    assert confirm_tasks(PO) == []
+
+
+def test_without_an_involved_confirmer_anyone_able_is_suggested(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    _run(db_client, req, "requirement_engineer")
+    conf = db_client.get(f"/api/v1/requirements/{req['id']}/confirmation", headers=BA).json()
+    people = {p["user_id"] for p in conf["people"]}
+    assert str(team["ba"]) not in people
+    assert {str(team["po"]), str(team["qa"])} <= people
+    assert str(team["dev"]) not in people

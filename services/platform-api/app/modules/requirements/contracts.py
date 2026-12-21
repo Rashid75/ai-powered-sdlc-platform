@@ -51,6 +51,8 @@ class ItemSummary(BaseModel):
     origin: str
     parent_id: UUID | None
     agent_run_id: UUID | None
+    # For AI items, who started the run: they may not confirm it (maker-checker).
+    created_by: UUID | None = None
     source_count: int = 0
 
 
