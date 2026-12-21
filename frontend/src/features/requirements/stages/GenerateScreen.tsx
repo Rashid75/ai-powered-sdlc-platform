@@ -41,6 +41,7 @@ import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
 import { useSession } from '../../session/useSession';
 import type { TabProps } from '../shared';
+import { EditObjective } from '../EditObjective';
 import { EditItem } from './EditItem';
 import { StageFooter } from './parts';
 import { RequestedChanges } from './RequestedChanges';
@@ -626,8 +627,11 @@ function Checking() {
   );
 }
 
-function Quality({ reports, onRun, ctx, onConfirm, checking = false }: {
-  reports: QualityReport[]; onRun?: () => void; ctx: Ctx; onConfirm?: () => void; checking?: boolean;
+/** An issue about the business objective: the quality check words it freely, so match the phrase. */
+const OBJECTIVE = /business objective|business goal/i;
+
+function Quality({ reports, onRun, ctx, onConfirm, onReqChanged, checking = false }: {
+  reports: QualityReport[]; onRun?: () => void; ctx: Ctx; onConfirm?: () => void; onReqChanged: () => void; checking?: boolean;
 }) {
   const pending = pendingOf(ctx.items).length;
   const [latest, previous] = reports;
@@ -682,6 +686,13 @@ function Quality({ reports, onRun, ctx, onConfirm, checking = false }: {
                 <Chip size="small" color={i.severity === 'high' ? 'error' : i.severity === 'medium' ? 'warning' : 'default'} label={humanize(i.severity)} />
                 <ListItemText primary={i.text} secondary={i.item_key ?? undefined} />
                 {(() => {
+                  if (!i.item_key && OBJECTIVE.test(i.text) && ctx.editable) {
+                    return (
+                      <Box sx={{ flexShrink: 0, '& button': { whiteSpace: 'nowrap' } }}>
+                        <EditObjective req={ctx.req} onSaved={onReqChanged} variant="outlined" />
+                      </Box>
+                    );
+                  }
                   const item = i.item_key ? ctx.items.find((x) => x.key === i.item_key) : undefined;
                   return ctx.editable && item
                     ? <Box sx={{ flexShrink: 0, "& button": { whiteSpace: "nowrap" } }}><EditItem item={item} reqId={ctx.req.id} onDone={ctx.refresh} label={`Edit ${item.key}`} variant="outlined" /></Box>
@@ -749,7 +760,7 @@ function Screen({ items, reports, conf, refresh, checking: running = false, ...p
         {tab === 'nfr' && <Nfrs ctx={ctx} />}
         {tab === 'rules' && <Rules ctx={ctx} />}
         {tab === 'quality' && (
-          <Quality reports={reports} ctx={ctx} onConfirm={openConfirm} checking={checking}
+          <Quality reports={reports} ctx={ctx} onConfirm={openConfirm} checking={checking} onReqChanged={onChanged}
             onRun={editable && can('requirement.analyze') ? () => run('quality_checker') : undefined} />
         )}
       </Section>

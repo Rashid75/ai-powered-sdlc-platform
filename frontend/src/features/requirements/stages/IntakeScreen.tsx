@@ -21,6 +21,7 @@ import { endpoints } from '../../../shared/api/endpoints';
 import { useApi } from '../../../shared/api/useApi';
 import { humanize } from '../../../shared/ui/format';
 import type { TabProps } from '../shared';
+import { EditObjective } from '../EditObjective';
 import { DocumentsTab } from '../tabs/DocumentsTab';
 
 const card = { p: { xs: 2.5, md: 3.5 }, borderRadius: 4 } as const;
@@ -66,7 +67,8 @@ function Person({ name, role, icon }: { name: string; role: string; icon?: React
 
 /** Stage 1: what was submitted, its source documents, and who is involved. */
 export function IntakeScreen(props: TabProps) {
-  const { req } = props;
+  const { req, can, onChanged } = props;
+  const canEdit = can('requirement.edit') && !req.is_locked;
   const [, setParams] = useSearchParams();
   const project = useApi(() => endpoints.project(req.project_id), req.project_id);
   const reviews = useApi(() => endpoints.reviews(req.id), `${req.id}|r`);
@@ -98,11 +100,16 @@ export function IntakeScreen(props: TabProps) {
             </Stack>
             <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500, mb: 0.75 }}>Description</Typography>
             <Typography sx={{ whiteSpace: 'pre-wrap', fontSize: 17, lineHeight: 1.65 }}>{req.description}</Typography>
-            {req.business_objective && (
+            {(req.business_objective || canEdit) && (
               <>
                 <Divider sx={{ my: 2.5 }} />
-                <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500, mb: 0.75 }}>Business objective</Typography>
-                <Typography>{req.business_objective}</Typography>
+                <Stack direction="row" sx={{ alignItems: 'center', mb: 0.75 }}>
+                  <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 500, flexGrow: 1 }}>Business objective</Typography>
+                  {canEdit && <EditObjective req={req} onSaved={onChanged} />}
+                </Stack>
+                {req.business_objective
+                  ? <Typography sx={{ whiteSpace: 'pre-wrap' }}>{req.business_objective}</Typography>
+                  : <Typography color="text.secondary">Not set yet. The quality check counts a missing objective as an issue.</Typography>}
               </>
             )}
             <Stack direction="row" spacing={2} sx={{ mt: 3, p: 2, borderRadius: 3, border: 1, borderColor: 'divider', bgcolor: '#F9FAFB' }}>

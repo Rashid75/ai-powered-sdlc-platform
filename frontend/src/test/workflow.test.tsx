@@ -214,6 +214,25 @@ describe('Requirement workflow screens', () => {
     expect(screen.getByRole('status')).toHaveTextContent('The Quality Checker is scoring the specification');
   });
 
+  it('adds the business objective after creation from Intake', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'draft', is_locked: false, business_objective: null });
+    vi.spyOn(endpoints, 'project').mockResolvedValue({ id: 'p1', data_classification: 'internal' } as never);
+    vi.spyOn(endpoints, 'reviews').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'documents').mockResolvedValue([]);
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit']);
+    const update = vi.spyOn(endpoints, 'updateRequirement').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=intake');
+
+    expect(await screen.findByText(/Not set yet/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Add business objective' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Business objective' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Business objective' }), '  Cut lost-card calls by 50%  ');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(update).toHaveBeenCalledWith('r1', { business_objective: 'Cut lost-card calls by 50%' });
+  });
+
   it('tells whoever ran the AI who else must confirm, with no confirm button', async () => {
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'ba@example.test');
     vi.mocked(endpoints.me).mockResolvedValue({

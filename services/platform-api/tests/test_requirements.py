@@ -237,3 +237,25 @@ def test_export_and_traceability(db_client: TestClient, team: Any) -> None:
     spec = db_client.get(f"/api/v1/requirements/{req['id']}/export", headers=BA).json()
     assert spec["format"] == "ai-sdlc.requirement-spec/v1"
     assert len(spec["items"]) == 3
+
+
+def test_business_objective_can_be_set_changed_and_cleared_after_creation(
+    db_client: TestClient, team: Any
+) -> None:
+    req = _requirement(db_client, team)
+    url = f"/api/v1/requirements/{req['id']}"
+    assert req["business_objective"] is None
+    goal = "Cut lost-card calls by 50% within three months"
+    set_it = db_client.patch(url, headers=BA, json={"business_objective": goal})
+    assert set_it.status_code == 200, set_it.text
+    assert set_it.json()["business_objective"] == goal
+    # Only editors may change it.
+    qa = db_client.patch(url, headers=as_user("qa@example.test"), json={"business_objective": "x"})
+    assert qa.status_code == 403
+    cleared = db_client.patch(url, headers=BA, json={"business_objective": None})
+    assert cleared.json()["business_objective"] is None
+    events = db_client.get(
+        "/api/v1/audit/events?action=requirement.updated", headers=as_user("admin@example.test")
+    ).json()
+    rows = events["items"] if isinstance(events, dict) else events
+    assert sum(1 for e in rows if e["entity_id"] == req["id"]) == 2
