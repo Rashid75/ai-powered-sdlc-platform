@@ -171,6 +171,38 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     expect(remind).toHaveBeenCalledWith('r1', ['q1']);
   });
 
+  it('filters the board by text, assignee, need and due date', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'requirement.edit']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([
+      question('q1', 'Q-01', 'open', { text: 'Which currencies are supported?', is_overdue: true }),
+      question('q2', 'Q-02', 'open', { owner_id: 'u-ba', owner_name: 'Bilal Analyst', is_mandatory: false, due_date: null }),
+      question('q3', 'Q-03', 'confirmed', { text: 'What is the daily limit?' }),
+    ]);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=questions');
+    const filters = await screen.findByRole('search', { name: 'Filter questions' });
+    const board = () => screen.getAllByRole('button', { name: /^Open Q-/ }).map((b) => b.getAttribute('aria-label'));
+    expect(board()).toEqual(['Open Q-01', 'Open Q-02', 'Open Q-03']);
+
+    await user.type(within(filters).getByRole('textbox', { name: 'Search questions' }), 'currenc');
+    expect(board()).toEqual(['Open Q-01']);
+    expect(within(filters).getByText('Showing 1 of 3')).toBeInTheDocument();
+    await user.click(within(filters).getByRole('button', { name: 'Clear' }));
+
+    await user.click(within(filters).getByRole('switch', { name: 'Assigned to me' }));
+    expect(board()).toEqual(['Open Q-02']);
+    await user.click(within(filters).getByRole('switch', { name: 'Assigned to me' }));
+
+    await user.click(within(filters).getByRole('combobox', { name: 'Due' }));
+    await user.click(screen.getByRole('option', { name: 'Overdue' }));
+    expect(board()).toEqual(['Open Q-01']);
+    await user.click(within(filters).getByRole('combobox', { name: 'Due' }));
+    await user.click(screen.getByRole('option', { name: 'No due date' }));
+    expect(board()).toEqual(['Open Q-02']);
+    // Progress counts still describe every question, not just the filtered ones.
+    expect(screen.getByText('1 of 3 answered')).toBeInTheDocument();
+  });
+
   it('adds a question on the board and sends it straight to the chosen person', async () => {
     signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage', 'requirement.edit']);
     vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open')]);

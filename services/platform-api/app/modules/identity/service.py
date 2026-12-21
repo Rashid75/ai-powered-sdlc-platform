@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -19,6 +19,20 @@ from app.shared.actor import Actor
 # ---------------------------------------------------------------- authorisation
 
 
+# Set by the projects module: False for a deleted project, which then grants nothing to anyone.
+# (Identity cannot import projects, so the check is handed in rather than looked up here.)
+def _always_open(_session: Session, _project_id: UUID) -> bool:
+    return True
+
+
+_project_open: Callable[[Session, UUID], bool] = _always_open
+
+
+def set_project_gate(check: Callable[[Session, UUID], bool]) -> None:
+    global _project_open
+    _project_open = check
+
+
 def project_roles_of(session: Session, actor: Actor, project_id: UUID) -> frozenset[str]:
     membership = repository.get_membership(session, project_id, actor.id)
     return frozenset(membership.project_roles) if membership else frozenset()
@@ -30,6 +44,8 @@ def has_permission(
     if permission in global_permissions(actor.roles):
         return True
     if permission in GLOBAL_PERMISSIONS or project_id is None:
+        return False
+    if not _project_open(session, project_id):
         return False
     # Administrators can see every project (oversight) but act in a project only as a member.
     if permission == Permission.PROJECT_VIEW and "administrator" in actor.roles:

@@ -511,3 +511,32 @@ def test_the_owner_never_confirms_their_own_answer(
     assert db_client.post(f"{url}/final-answer/draft", headers=pm).status_code == 200
     assert db_client.post(f"{url}/confirm-question", headers=BA, json={}).status_code == 403
     assert db_client.post(f"{url}/confirm-question", headers=pm, json={}).status_code == 200
+
+
+def test_only_the_requirement_owner_sets_a_question_due_date(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    q = db_client.post(
+        base, headers=BA, json={"text": "Which currencies?", "owner_id": str(team["security"])}
+    ).json()
+    db_client.post(f"{base}/send", headers=BA, json={"question_ids": [q["id"]]})
+    due = (date.today() + timedelta(days=7)).isoformat()
+
+    # The product owner can manage stakeholders but did not start this requirement.
+    po = db_client.patch(
+        f"{base}/{q['id']}", headers=as_user("po@example.test"), json={"due_date": due}
+    )
+    assert po.status_code == 403
+    assert "requirement owner" in po.text
+    past = (date.today() - timedelta(days=1)).isoformat()
+    assert (
+        db_client.patch(f"{base}/{q['id']}", headers=BA, json={"due_date": past}).status_code == 409
+    )
+
+    ok = db_client.patch(f"{base}/{q['id']}", headers=BA, json={"due_date": due})
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["due_date"] == due
+    assert any("due date is now" in n["title"] for n in _unread(db_client, "security@example.test"))
+    cleared = db_client.patch(f"{base}/{q['id']}", headers=BA, json={"due_date": None})
+    assert cleared.json()["due_date"] is None

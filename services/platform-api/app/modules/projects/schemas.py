@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
 DataClassification = Literal["internal", "confidential", "restricted"]
 ProjectKey = Annotated[
@@ -30,6 +30,25 @@ class ProjectUpdate(BaseModel):
     description: Text_ | None = None
     data_classification: DataClassification | None = None
     owner_id: UUID | None = None
+
+
+class ProjectDelete(BaseModel):
+    """The key is typed to confirm; the reason is kept with the project and in the audit trail."""
+
+    confirm_key: str = Field(max_length=10)
+    reason: str = Field(min_length=10, max_length=500)
+
+
+class DeletedProjectOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    key: str
+    name: str
+    data_classification: str
+    deleted_at: datetime | None
+    deleted_by_name: str | None = None
+    delete_reason: str | None
 
 
 class ProjectOut(BaseModel):

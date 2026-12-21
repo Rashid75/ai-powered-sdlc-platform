@@ -26,8 +26,21 @@ def list_projects(
     stmt = select(Project)
     if ids is not None:
         stmt = stmt.where(Project.id.in_(list(ids)))
-    if not include_archived:
-        stmt = stmt.where(Project.status == "active")
+    # Deleted projects never appear in lists; administrators see them via list_deleted.
+    stmt = stmt.where(
+        Project.status == "active" if not include_archived else Project.status != "deleted"
+    )
     total = session.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = session.scalars(stmt.order_by(Project.name).limit(limit).offset(offset)).all()
     return rows, total
+
+
+def is_open(session: Session, project_id: UUID) -> bool:
+    """False only for a deleted project. A missing project is left to the caller's own check."""
+    return session.scalar(select(Project.status).where(Project.id == project_id)) != "deleted"
+
+
+def list_deleted(session: Session) -> Sequence[Project]:
+    return session.scalars(
+        select(Project).where(Project.status == "deleted").order_by(Project.deleted_at.desc())
+    ).all()

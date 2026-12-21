@@ -21,6 +21,7 @@ import { Link as RouterLink, useParams } from 'react-router';
 
 import { usePageCrumbs } from '../app/layout/crumbs';
 import { MembersSection } from '../features/projects/MembersSection';
+import { DeleteProjectButton } from '../features/projects/ProjectDeletion';
 import { STAGE_LABELS, STAGES } from '../features/requirements/shared';
 import { RequireUser } from '../features/session/RequireUser';
 import { useSession } from '../features/session/useSession';
@@ -155,11 +156,14 @@ function ProjectView() {
                 {[p.key, `${humanize(p.data_classification)} data`, p.owner_name && `Owner: ${p.owner_name}`].filter(Boolean).join(' · ')}
               </Typography>
             </Box>
-            {can('requirement.create') && (
-              <Button variant="contained" startIcon={<AddOutlined />} component={RouterLink} to={`/requirements/new?project=${projectId}`}>
-                New requirement
-              </Button>
-            )}
+            <Stack direction="row" spacing={1.25}>
+              {can('project.manage') && <DeleteProjectButton project={p} />}
+              {can('requirement.create') && (
+                <Button variant="contained" startIcon={<AddOutlined />} component={RouterLink} to={`/requirements/new?project=${projectId}`}>
+                  New requirement
+                </Button>
+              )}
+            </Stack>
           </Stack>
           <Requirements key={projectId} projectId={projectId} />
           <MembersSection projectId={p.id} canManage={can('project.manage')} />

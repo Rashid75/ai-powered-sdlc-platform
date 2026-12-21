@@ -1,26 +1,27 @@
 import { api } from './client';
 import type {
-  AgentInfo,
   AIChangeRequest,
   AIModel,
   AIProvider,
   AIRoute,
   AIUsage,
+  AgentInfo,
   AgentRun,
   AnalysisView,
   AnswerAssist,
   Assignment,
+  AuthConfig,
+  ChangeRequest,
   Comment,
   Conflict,
-  Decision,
-  Handoff,
-  AuthConfig,
   Dashboard,
+  Decision,
+  DeletedProject,
   DirectoryUser,
   DocumentInfo,
   Finding,
-  ChangeRequest,
   Gate,
+  Handoff,
   Item,
   Me,
   Member,
@@ -64,6 +65,11 @@ export const endpoints = {
 
   projects: () => get<Page<Project>>('/projects', { limit: 200 }),
   project: (id: string) => get<Project>(`/projects/${id}`),
+  /** Soft delete: hidden and closed to everyone, records kept; an administrator can restore it. */
+  deleteProject: (id: string, confirmKey: string, reason: string) =>
+    post<Project>(`/projects/${id}/delete`, { confirm_key: confirmKey, reason }),
+  deletedProjects: () => get<DeletedProject[]>('/projects/deleted'),
+  restoreProject: (id: string) => post<Project>(`/projects/${id}/restore`),
   createProject: (body: { key: string; name: string; description?: string; data_classification: string }) =>
     post<Project>('/projects', body),
   /** The caller's effective permissions in one project (global roles plus project roles). */

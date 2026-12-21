@@ -58,6 +58,26 @@ Two rounds, as in the mocks:
 
 No AI step approves, confirms or signs anything.
 
+## Question due dates and Elicitation filters (added 2026-12-21)
+
+- **Due date: the requirement owner's call.** On a question page, the requirement owner sees a **Due date** field with Set and Clear, until the question is confirmed or closed.
+  - The API refuses a due date change from anyone else (403) and refuses past dates.
+  - The assignee of an open question gets a notification ("due date is now …").
+  - The audit records the old and new dates.
+  - A reviewer can still set a "respond by" date when raising a question at Validate.
+- **Elicitation filters:** a bar above the board narrows the three columns by text (key or question), assignee (including Unassigned), **Assigned to me**, section, mandatory or optional, and due date (overdue, due in 7 days, no due date). It shows "Showing N of M" with Clear. The progress line still counts every question.
+- Filtering runs in the browser, because the board already holds every question of the requirement. No new endpoint is needed.
+
+## Deleting a project (added 2026-12-21)
+
+- **Who:** a project manager or product owner of the project (`project.manage`). The project page shows **Delete project**. The person types the project key and a reason of at least 10 characters.
+- **What happens (soft delete):** the status becomes `deleted`, and the time, the person and the reason are stored. Every project permission is then refused for everyone, administrators included, through one check in identity (`set_project_gate`). The project disappears from lists, and direct links to it, its requirements, questions, documents and AI runs stop working. Nothing is erased.
+- **Restore:** only administrators see **Deleted projects** on the Projects page, with who deleted each one, when and why. **Restore** brings a project back exactly as it was.
+- **Audit:** `project.deleted` (with the reason) and `project.restored`.
+- **Key:** a deleted project's key stays reserved, so old references can't point at a new project.
+- **Not built:** permanent erasure. It should follow the retention schedule as a separate, approved purge job, not a button.
+- Endpoints: `POST /projects/{id}/delete`, `GET /projects/deleted` (administrators), `POST /projects/{id}/restore` (administrators). Tests: `tests/test_project_delete.py`.
+
 ## External tools: UI kept, not implemented
 
 | Where | What the user sees | How to proceed without it |

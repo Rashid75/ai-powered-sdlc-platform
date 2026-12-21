@@ -331,6 +331,33 @@ function Reassign({ q, req, onDone }: { q: Question; req: TabProps['req']; onDon
   );
 }
 
+/** The due date is the requirement owner's call (they started the flow); the assignee is told. */
+function DueDate({ q, req, onDone }: { q: Question; req: TabProps['req']; onDone: () => void }) {
+  const [due, setDue] = useState(q.due_date ?? '');
+  const action = useAction();
+  const today = new Date().toISOString().slice(0, 10);
+  const save = (value: string | null) => action.run(() => endpoints.updateQuestion(req.id, q.id, { due_date: value }), onDone);
+  return (
+    <Stack spacing={1} sx={{ mt: 2 }}>
+      <TextField type="date" size="small" label="Due date" value={due} onChange={(e) => setDue(e.target.value)}
+        slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: today, 'aria-label': 'Due date' } }}
+        helperText="Only you, as the requirement owner, can change this. The assignee is notified." />
+      <Stack direction="row" spacing={1}>
+        <Button size="small" variant="outlined" disabled={action.busy || !due || due === (q.due_date ?? '') || due < today}
+          onClick={() => void save(due)}>
+          Set due date
+        </Button>
+        {q.due_date && (
+          <Button size="small" color="inherit" disabled={action.busy} onClick={() => { setDue(''); void save(null); }}>
+            Clear
+          </Button>
+        )}
+      </Stack>
+      <ActionError error={action.error} />
+    </Stack>
+  );
+}
+
 /** Mock 10: one question, why it is asked, the answer form, answers with replies and the
  * discussion. The analyst confirms the whole question with one final answer (the AI may draft
  * it; a person edits and confirms it) before it is used. */
@@ -425,6 +452,7 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
               ['Reminders', String(q.reminder_count ?? 0)],
             ]} />
             {canReassign && <Reassign q={q} req={req} onDone={refresh} />}
+            {manage && isOwner && !['confirmed', 'closed'].includes(q.status) && <DueDate q={q} req={req} onDone={refresh} />}
           </Section>
           <ReopenHistory q={q} isAssignee={isAssignee} />
           {canAnswer && (

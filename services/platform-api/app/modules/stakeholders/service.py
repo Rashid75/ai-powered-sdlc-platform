@@ -511,12 +511,32 @@ def update_question(
         raise ForbiddenError(f"Only the requirement owner can reassign {q.key}")
     if values.get("owner_id"):
         _member(session, values["owner_id"], req)
+    # The due date is the requirement owner's call: they started the flow and own its timeline.
+    old_due = q.due_date
+    changing_due = "due_date" in values and values["due_date"] != old_due
+    if changing_due and actor.id != req.owner_id:
+        raise ForbiddenError(f"Only the requirement owner can set the due date of {q.key}")
+    if changing_due and values["due_date"] is not None and values["due_date"] < date.today():
+        raise BusinessRuleError("The due date cannot be in the past")
     for key, value in values.items():
         setattr(q, key, value)
     q.updated_by = actor.id
     session.flush()
     if "owner_id" in values and q.status == "open" and q.owner_id:
         _notify_question(session, actor, req, q)
+    elif changing_due and q.status == "open" and q.owner_id and q.owner_id != actor.id:
+        due = q.due_date.isoformat() if q.due_date else "no due date"
+        notifications.notify(
+            session,
+            actor,
+            [q.owner_id],
+            kind="question.due_changed",
+            title=f"{req.key} {q.key}: due date is now {due}",
+            link=_link(req.id, "questions"),
+            project_id=req.project_id,
+            entity_type="question",
+            entity_id=q.id,
+        )
     _audit(
         session,
         actor,
@@ -525,7 +545,19 @@ def update_question(
         "question",
         q.id,
         f"edited {q.key}",
-        metadata={"fields": sorted(values)},
+        metadata={
+            "fields": sorted(values),
+            **(
+                {
+                    "due_date": {
+                        "from": str(old_due) if old_due else None,
+                        "to": str(q.due_date) if q.due_date else None,
+                    }
+                }
+                if changing_due
+                else {}
+            ),
+        },
     )
     return q
 

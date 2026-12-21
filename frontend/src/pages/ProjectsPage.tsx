@@ -16,6 +16,7 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router';
 
+import { DeletedProjects } from '../features/projects/ProjectDeletion';
 import { RequireUser } from '../features/session/RequireUser';
 import { useSession } from '../features/session/useSession';
 import { endpoints } from '../shared/api/endpoints';
@@ -121,6 +122,7 @@ function ProjectList() {
           </Grid>
         )}
       </Loadable>
+      {can('platform.admin') && <DeletedProjects />}
       <CreateProject open={open} onClose={() => setOpen(false)} />
     </Stack>
   );

@@ -1,6 +1,6 @@
 """Public interface of the identity module. Other modules call ONLY these."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Annotated
 from uuid import UUID
 
@@ -46,6 +46,11 @@ def has_permission(
     session: Session, actor: Actor, permission: Permission, project_id: UUID | None = None
 ) -> bool:
     return service.has_permission(session, actor, permission, project_id)
+
+
+def set_project_gate(check: Callable[[Session, UUID], bool]) -> None:
+    """Lets the projects module close a deleted project to every project permission."""
+    service.set_project_gate(check)
 
 
 def project_roles(session: Session, actor: Actor, project_id: UUID) -> frozenset[str]:

@@ -50,6 +50,16 @@ export interface Project {
   updated_at: string;
 }
 
+export interface DeletedProject {
+  id: Uuid;
+  key: string;
+  name: string;
+  data_classification: string;
+  deleted_at: string | null;
+  deleted_by_name: string | null;
+  delete_reason: string | null;
+}
+
 export interface Requirement {
   id: Uuid;
   project_id: Uuid;

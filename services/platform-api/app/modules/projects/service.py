@@ -3,14 +3,18 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.modules.audit.contracts import diff, record_event
 from app.modules.identity import contracts as identity
 from app.modules.identity.contracts import Permission
 from app.modules.projects import repository
 from app.modules.projects.models import Project
-from app.modules.projects.schemas import ProjectCreate, ProjectUpdate
+from app.modules.projects.schemas import ProjectCreate, ProjectDelete, ProjectUpdate
 from app.shared.actor import Actor
+
+# A deleted project grants no project permission to anyone, so every module (requirements,
+# questions, AI runs, documents) refuses it through the normal permission check.
+identity.set_project_gate(repository.is_open)
 
 
 def get_visible(session: Session, actor: Actor, project_id: UUID) -> Project:
@@ -107,5 +111,62 @@ def archive(session: Session, actor: Actor, project_id: UUID) -> Project:
         entity_id=project.id,
         project_id=project.id,
         summary=f"Archived project {project.key}",
+    )
+    return project
+
+
+def delete(session: Session, actor: Actor, project_id: UUID, data: ProjectDelete) -> Project:
+    """Soft delete by a project manager or product owner: the project and everything in it is
+    hidden and closed to everyone, records are kept, and an administrator can restore it."""
+    project = get_visible(session, actor, project_id)
+    identity.require(session, actor, Permission.PROJECT_MANAGE, project_id)
+    if data.confirm_key != project.key:
+        raise ConflictError(f"Type the project key {project.key} to confirm")
+    previous = project.status
+    project.status, project.deleted_at, project.deleted_by = "deleted", datetime.now(UTC), actor.id
+    project.delete_reason, project.updated_by = data.reason, actor.id
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="project.deleted",
+        entity_type="project",
+        entity_id=project.id,
+        project_id=project.id,
+        summary=f"Deleted project {project.key}",
+        changes={"status": {"from": previous, "to": "deleted"}},
+        metadata={"reason": data.reason},
+    )
+    return project
+
+
+def _require_admin(session: Session, actor: Actor) -> None:
+    if not identity.has_permission(session, actor, Permission.PLATFORM_ADMIN):
+        raise ForbiddenError("Only an administrator can see or restore deleted projects")
+
+
+def list_deleted(session: Session, actor: Actor) -> list[Project]:
+    _require_admin(session, actor)
+    return list(repository.list_deleted(session))
+
+
+def restore(session: Session, actor: Actor, project_id: UUID) -> Project:
+    """An administrator brings a deleted project back exactly as it was (as active)."""
+    _require_admin(session, actor)
+    project = repository.get(session, project_id)
+    if project is None or project.status != "deleted":
+        raise NotFoundError("Deleted project not found")
+    project.status, project.updated_by = "active", actor.id
+    project.deleted_at = project.deleted_by = project.delete_reason = None
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="project.restored",
+        entity_type="project",
+        entity_id=project.id,
+        project_id=project.id,
+        summary=f"Restored project {project.key}",
+        changes={"status": {"from": "deleted", "to": "active"}},
     )
     return project

@@ -13,7 +13,7 @@ SCHEMA = "projects"
 class Project(AuditedEntity, Base):
     __tablename__ = "projects"
     __table_args__ = (
-        CheckConstraint("status IN ('active','archived')", name="status"),
+        CheckConstraint("status IN ('active','archived','deleted')", name="status"),
         CheckConstraint(
             "data_classification IN ('internal','confidential','restricted')",
             name="data_classification",
@@ -32,3 +32,7 @@ class Project(AuditedEntity, Base):
     )
     owner_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Soft delete: hidden and closed to everyone, records kept; an administrator can restore it.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    delete_reason: Mapped[str | None] = mapped_column(Text)

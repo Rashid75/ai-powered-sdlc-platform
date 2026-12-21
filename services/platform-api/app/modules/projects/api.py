@@ -9,7 +9,13 @@ from app.modules.identity import contracts as identity
 from app.modules.identity.contracts import CurrentActor, Permission
 from app.modules.projects import repository, service
 from app.modules.projects.models import Project
-from app.modules.projects.schemas import ProjectCreate, ProjectOut, ProjectUpdate
+from app.modules.projects.schemas import (
+    DeletedProjectOut,
+    ProjectCreate,
+    ProjectDelete,
+    ProjectOut,
+    ProjectUpdate,
+)
 from app.shared.db.session import DbSession
 from app.shared.pagination import Page, Paging
 
@@ -64,6 +70,23 @@ def create_project(data: ProjectCreate, actor: CurrentActor, session: DbSession)
     return _out(session, actor, service.create(session, actor, data))
 
 
+@router.get("/deleted")
+def list_deleted_projects(actor: CurrentActor, session: DbSession) -> list[DeletedProjectOut]:
+    """Administrators only: deleted projects that can be restored."""
+    rows = service.list_deleted(session, actor)
+    names = identity.get_users(session, [p.deleted_by for p in rows if p.deleted_by])
+    return [
+        DeletedProjectOut.model_validate(p).model_copy(
+            update={
+                "deleted_by_name": names[p.deleted_by].display_name
+                if p.deleted_by in names
+                else None
+            }
+        )
+        for p in rows
+    ]
+
+
 @router.get("/{project_id}")
 def get_project(project_id: UUID, actor: CurrentActor, session: DbSession) -> ProjectOut:
     return _out(session, actor, service.get_visible(session, actor, project_id))
@@ -74,6 +97,19 @@ def update_project(
     project_id: UUID, data: ProjectUpdate, actor: CurrentActor, session: DbSession
 ) -> ProjectOut:
     return _out(session, actor, service.update(session, actor, project_id, data))
+
+
+@router.post("/{project_id}/delete")
+def delete_project(
+    project_id: UUID, data: ProjectDelete, actor: CurrentActor, session: DbSession
+) -> ProjectOut:
+    """Soft delete: hidden and closed to everyone, records kept; an administrator can restore it."""
+    return _out(session, actor, service.delete(session, actor, project_id, data))
+
+
+@router.post("/{project_id}/restore")
+def restore_project(project_id: UUID, actor: CurrentActor, session: DbSession) -> ProjectOut:
+    return _out(session, actor, service.restore(session, actor, project_id))
 
 
 @router.post("/{project_id}/archive")
