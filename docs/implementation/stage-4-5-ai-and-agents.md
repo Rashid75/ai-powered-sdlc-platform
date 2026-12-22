@@ -40,7 +40,7 @@
 
 | Agent | Task | Reads | Needs template flag | Writes (as suggestions) |
 |---|---|---|---|---|
-| Requirement Analyst | requirement_analysis | requirement, template, items, findings, questions | `draft_questions` | findings, draft questions |
+| Requirement Analyst | requirement_analysis | requirement, template, items, findings, questions, confirmed answers, project knowledge | `draft_questions` | findings (with citations), draft questions |
 | Answer Checker | answer_check | requirement, confirmed answers, decisions, earlier warnings | — | warnings: contradicting answers, undecided points |
 | Requirement Engineer | requirement_generation | requirement, template, items, questions, decisions | `generate_drafts` | `ai_suggestion` items with sources |
 | Quality Checker | quality_check | requirement, template, items, trace links | — | quality report |
@@ -56,6 +56,52 @@
 - **Evaluation**: users rate runs 1–5 (`POST /agent-runs/{id}/evaluations`).
 - No agent can approve, send questions (unless the template explicitly allows it), assign
   reviewers, or move stages: those actions have no code path from the agent module.
+
+## Checking against the existing project (analyst-v4, added 2026-12-22)
+
+The Requirement Analyst no longer analyses a requirement in isolation. No new agent was added: the
+same agent gets two more read-only tools and six more finding kinds.
+
+- **`read_project_knowledge`**: the project's name and description, plus the passages from the
+  project's other requirements that matter most to this one. The passages are each requirement's
+  summary, its business rules, functional requirements, constraints, NFRs and user stories, and
+  the document statements a person accepted.
+  - Ranking is deterministic word overlap, with approved requirements ranked first on a tie. Only
+    the top 25 passages are sent, never the whole project.
+  - Rejected requirements, rejected items and pending or rejected statements are never used.
+  - Only the same project is read.
+- **`read_confirmed_answers`**: answers confirmed since earlier runs. They settle gaps, and are
+  themselves checked for conflicts and open decisions.
+- **New finding kinds:**
+  - `conflict`: contradicts another requirement or its documentation.
+  - `duplicate`: another requirement already asks for the same thing.
+  - `impact`: changes existing behaviour, data or an integration.
+  - `reuse`: the capability already exists.
+  - `dependency`: needs another requirement.
+  - `decision`: a business choice nobody has made yet, in the requirement or an answer.
+- **Citations are enforced on the server.** The first five kinds must cite passage refs, for
+  example `REQ-012`, `REQ-012/BR-01` or `REQ-012/card-policy.md#3`.
+  - `runner._ground` keeps only refs that were really in the context, and replaces them with
+    {requirement, title, approved or in progress} for the screen.
+  - A finding left with no real source is dropped, together with the question drafted for it.
+    The run records how many were dropped (`grounding.dropped_uncited`).
+- **Rules engine (no AI):** flags a likely duplicate when another requirement has nearly the same
+  title, and an impact when one overlaps strongly. Open decisions are found by phrases such as
+  "to be agreed" or "TBD". It never claims a conflict.
+- **Re-analysis on new answers:** the run stores which confirmed answers it used. The AI analysis
+  screen shows "N answers were confirmed since this analysis" with **Re-run analysis**. A re-run
+  is a deliberate, audited action rather than an automatic one, so each AI call has a person
+  behind it.
+- **Screen:**
+  - **Existing system** and **Decisions** tabs on the AI analysis screen.
+  - Source chips that open the cited requirement.
+  - "Checked against N other requirements and M documents in this project (K relevant passages)".
+- **Migration `0027`:** the new kinds, plus `findings.citations` (JSONB).
+- **Data protection:** passages stay inside the project, so they inherit its classification, and
+  the classification-to-provider rules decide which AI provider may see them. For example, a
+  Confidential project is never sent to a provider approved only for Internal data.
+- **Next:** a project-level **Current system** section for documentation not tied to a
+  requirement (upload, then a local folder, GitHub and Confluence), feeding the same tool.
 
 ## Fixes made during the browser check
 1. **Run stayed "queued".** The background task can start before the request session's

@@ -144,13 +144,31 @@ class ItemSource(UUIDPrimaryKey, Timestamps, Base):
     created_by: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
 
 
+FINDING_KINDS = (
+    "gap",
+    "ambiguity",
+    "assumption",
+    "scope_question",
+    "risk",
+    # Against the existing system: each cites the requirements or items it is based on.
+    "conflict",
+    "duplicate",
+    "impact",
+    "reuse",
+    "dependency",
+    # A business choice nobody has made yet (a fee "to be agreed", a limit without a value).
+    "decision",
+)
+
+
 class Finding(AuditedEntity, Base):
     """Gap, ambiguity, assumption, scope question or risk found by analysis or a reviewer."""
 
     __tablename__ = "findings"
     __table_args__ = (
         CheckConstraint(
-            _in("kind", ("gap", "ambiguity", "assumption", "scope_question", "risk")), name="kind"
+            _in("kind", FINDING_KINDS),
+            name="kind",
         ),
         CheckConstraint(_in("status", ("open", "resolved", "dismissed")), name="status"),
         {"schema": SCHEMA},
@@ -169,6 +187,10 @@ class Finding(AuditedEntity, Base):
     agent_run_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     question_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     resolution_note: Mapped[str | None] = mapped_column(Text)
+    # [{ref, requirement_id, requirement_key, title, status}] for existing-system findings.
+    citations: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
 
 
 class RequirementVersion(AuditedEntity, Base):

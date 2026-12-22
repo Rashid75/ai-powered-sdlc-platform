@@ -140,6 +140,8 @@ def execute(session: Session, settings: Settings, actor: Actor, run_id: UUID) ->
                 f"The model output did not match the {agent.name} schema "
                 f"({exc.error_count()} errors)"
             ) from exc
+        if agent.key == "requirement_analyst":
+            output = _ground(ctx, output)
         run.provider_kind, run.provider_name, run.model_id = (
             result.provider_kind,
             result.provider_name,
@@ -218,6 +220,64 @@ def execute_in_background(
             failure.close()
     finally:
         session.close()
+
+
+# ---------------------------------------------------------------- grounding
+
+# Findings about the existing system are only kept when they cite passages the agent was given.
+EXISTING_SYSTEM = frozenset({"conflict", "duplicate", "impact", "reuse", "dependency"})
+
+
+def _ground(ctx: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
+    """Keep an existing-system finding only if it cites at least one ref that was really in the
+    context, and replace the refs with what the screen links to. A finding with no real source is
+    dropped, together with the question drafted for it, so the agent cannot invent claims about
+    the system. Other kinds carry no citations."""
+    knowledge = ctx.get("read_project_knowledge") or {}
+    by_ref = {p["ref"]: p for p in knowledge.get("passages", [])}
+    findings: list[dict[str, Any]] = []
+    moved: dict[int, int] = {}
+    dropped = 0
+    for i, f in enumerate(output["findings"]):
+        cites: list[dict[str, Any]] = []
+        if f["kind"] in EXISTING_SYSTEM:
+            for ref in dict.fromkeys(f.get("citations") or []):
+                p = by_ref.get(ref)
+                if p:
+                    cites.append(
+                        {
+                            "ref": ref,
+                            "requirement_id": p["requirement_id"],
+                            "requirement_key": p["requirement_key"],
+                            "title": p.get("source") or p["requirement_title"],
+                            "status": p["status"],
+                        }
+                    )
+            if not cites:
+                dropped += 1
+                continue
+        moved[i] = len(findings)
+        findings.append({**f, "citations": cites})
+    questions = []
+    for q in output["questions"]:
+        idx = q.get("finding_index")
+        if isinstance(idx, int) and 0 <= idx < len(output["findings"]):
+            if idx not in moved:
+                continue
+            q = {**q, "finding_index": moved[idx]}
+        questions.append(q)
+    return {
+        **output,
+        "findings": findings,
+        "questions": questions,
+        "grounding": {
+            "requirements_checked": knowledge.get("requirements_checked", 0),
+            "documents_checked": knowledge.get("documents_checked", 0),
+            "passages": len(by_ref),
+            "dropped_uncited": dropped,
+            "answers_used": [a["question_key"] for a in ctx.get("read_confirmed_answers", [])],
+        },
+    }
 
 
 # ---------------------------------------------------------------- apply output as suggestions

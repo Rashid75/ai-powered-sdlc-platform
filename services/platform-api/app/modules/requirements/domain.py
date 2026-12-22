@@ -63,7 +63,20 @@ ConfirmationState = Literal[
 ]
 Origin = Literal["manual", "ai", "document", "stakeholder", "template"]
 SourceType = Literal["document", "question", "answer", "decision", "manual", "meeting"]
-FindingKind = Literal["gap", "ambiguity", "assumption", "scope_question", "risk"]
+FindingKind = Literal[
+    "gap",
+    "ambiguity",
+    "assumption",
+    "scope_question",
+    "risk",
+    "conflict",
+    "duplicate",
+    "impact",
+    "reuse",
+    "dependency",
+    "decision",
+]
+EXISTING_SYSTEM_KINDS = frozenset({"conflict", "duplicate", "impact", "reuse", "dependency"})
 FindingStatus = Literal["open", "resolved", "dismissed"]
 Severity = Literal["low", "medium", "high"]
 VersionStatus = Literal["draft", "in_approval", "approved", "superseded"]

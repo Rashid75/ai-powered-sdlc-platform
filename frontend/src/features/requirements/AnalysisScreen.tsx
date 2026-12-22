@@ -15,7 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router';
 
 import { endpoints } from '../../shared/api/endpoints';
-import type { AnalysisView } from '../../shared/api/types';
+import type { AnalysisView, Citation } from '../../shared/api/types';
 import { useApi } from '../../shared/api/useApi';
 import { ActionError, Empty, Loadable } from '../../shared/ui/common';
 import { useAction } from '../../shared/ui/useAction';
@@ -24,15 +24,59 @@ import { AddQuestion } from './stages/AddQuestion';
 
 type Finding = AnalysisView['findings'][number];
 
-/** The four groups on the screen. Risks sit with gaps: both need an answer before approval. */
+/** The groups on the screen. Risks sit with gaps: both need an answer before approval. The
+ * existing-system group holds what the requirement does to the rest of the project. */
 const GROUPS = [
   ['gaps', 'Gaps', ['gap', 'risk']],
+  ['existing', 'Existing system', ['conflict', 'duplicate', 'impact', 'reuse', 'dependency']],
+  ['decisions', 'Decisions', ['decision']],
   ['ambiguities', 'Ambiguities', ['ambiguity']],
   ['assumptions', 'Assumptions', ['assumption']],
   ['scope', 'Scope questions', ['scope_question']],
 ] as const;
 
 const SEVERITY_COLOR = { high: 'error', medium: 'warning', low: 'default' } as const;
+const KIND_LABEL: Record<string, string> = {
+  risk: 'Risk', conflict: 'Conflict', duplicate: 'Duplicate', impact: 'Impact', reuse: 'Reuse',
+  dependency: 'Dependency', decision: 'Decision',
+};
+
+/** Where an existing-system finding comes from; each chip opens the requirement it cites. */
+function Sources({ citations }: { citations: Citation[] }) {
+  return (
+    <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap', mt: 1 }} aria-label="Sources">
+      {citations.map((c) => (
+        <Chip key={c.ref} size="small" variant="outlined" clickable component={RouterLink}
+          to={`/requirements/${c.requirement_id}`}
+          label={`${c.ref} · ${c.title} · ${c.status === 'approved' ? 'approved' : 'in progress'}`}
+          sx={{ maxWidth: '100%' }} />
+      ))}
+    </Stack>
+  );
+}
+
+/** What the run checked against, and a prompt to re-run when answers were confirmed since. */
+function Grounding({ view, canRun, busy, onRerun }: { view: AnalysisView; canRun: boolean; busy: boolean; onRerun: () => void }) {
+  const g = view.grounding;
+  if (!g) return null;
+  const docs = g.documents_checked ? ` and ${g.documents_checked} document${g.documents_checked === 1 ? '' : 's'}` : '';
+  return (
+    <Stack spacing={1} sx={{ mt: 1.5 }}>
+      <Typography variant="body2" color="text.secondary">
+        {g.requirements_checked === 0
+          ? 'No other requirements in this project yet, so there was nothing existing to check against.'
+          : `Checked against ${g.requirements_checked} other requirement${g.requirements_checked === 1 ? '' : 's'}${docs} in this project (${g.passages} relevant passage${g.passages === 1 ? '' : 's'}).`}
+      </Typography>
+      {g.new_answers > 0 && (
+        <Alert severity="info" action={canRun ? (
+          <Button color="inherit" size="small" disabled={busy} onClick={onRerun}>Re-run analysis</Button>
+        ) : undefined}>
+          {g.new_answers} answer{g.new_answers === 1 ? ' was' : 's were'} confirmed since this analysis. Re-run it to check them for conflicts and open decisions.
+        </Alert>
+      )}
+    </Stack>
+  );
+}
 
 function ranAgo(iso: string, now = Date.now()): string {
   const minutes = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60000));
@@ -51,7 +95,7 @@ function FindingRow({ finding, req, can, onChanged }: { finding: Finding } & Tab
       <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 2, alignItems: { md: 'flex-start' } }}>
         <Chip
           size="small"
-          label={finding.kind === 'risk' ? `Risk · ${finding.severity}` : finding.severity}
+          label={KIND_LABEL[finding.kind] ? `${KIND_LABEL[finding.kind]} · ${finding.severity}` : finding.severity}
           color={SEVERITY_COLOR[finding.severity as keyof typeof SEVERITY_COLOR] ?? 'default'}
           variant="outlined"
           sx={{ textTransform: 'capitalize', minWidth: 72, flexShrink: 0 }}
@@ -59,6 +103,7 @@ function FindingRow({ finding, req, can, onChanged }: { finding: Finding } & Tab
         <Box sx={{ flexGrow: 1 }}>
           <Typography sx={{ fontWeight: 600 }}>{finding.title ?? finding.text}</Typography>
           {finding.title && <Typography variant="body2" color="text.secondary">{finding.text}</Typography>}
+          {finding.citations && finding.citations.length > 0 && <Sources citations={finding.citations} />}
           {finding.question_key && (
             <Typography variant="caption" color="text.secondary">
               Question {finding.question_key} drafted
@@ -269,6 +314,10 @@ export function AnalysisScreen(props: TabProps) {
                     )}
                     {run.status === 'failed' && <ActionError error={action.error} />}
                     {run.summary && run.status === 'succeeded' && <Typography sx={{ fontSize: 17 }}>{run.summary}</Typography>}
+                    {run.status === 'succeeded' && (
+                      <Grounding view={view} canRun={can('requirement.analyze') && !req.is_locked} busy={action.busy}
+                        onRerun={() => void action.run(() => endpoints.runAgent(req.id, 'requirement_analyst'), refresh)} />
+                    )}
                     {run.status === 'succeeded' && can('requirement.analyze') && !req.is_locked && (
                       <Stack direction="row" spacing={1} sx={{ mt: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
                         <Button variant="outlined" size="small" disabled={action.busy}

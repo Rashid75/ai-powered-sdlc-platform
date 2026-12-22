@@ -29,6 +29,7 @@ run and `test_models_match_migrations` fails on any model/migration drift.
 | `0021_answer_help_and_reopen_history` | `stakeholders` | answers.ai_assisted ("Help me write with AI"); question_reopens (who reopened a question, when and why; replaces "Reopened:" comments) | [8](stage-8-business-requirement-screens.md) |
 | `0022_question_confirmer` | `stakeholders` | questions.confirmer_id (the reviewer who raised a question confirms its final answer) | [8](stage-8-business-requirement-screens.md) |
 | `0026_project_delete` | `projects` | status 'deleted' plus deleted_at, deleted_by, delete_reason (soft delete; downgrade turns deleted projects into archived) | [8](stage-8-business-requirement-screens.md) |
+| `0027_existing_system_findings` | `requirements` | finding kinds conflict, duplicate, impact, reuse, dependency, decision; `findings.citations` JSONB (downgrade deletes findings of the new kinds) | [4-5](stage-4-5-ai-and-agents.md) |
 
 Apply: `uv run alembic upgrade head` (dev DB) — the test DB is migrated by the test fixture.
 New module: `uv run python scripts/new_module_migration.py <NNNN> <slug> <schema>`.

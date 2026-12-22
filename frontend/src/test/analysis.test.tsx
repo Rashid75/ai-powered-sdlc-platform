@@ -56,6 +56,43 @@ describe('AI analysis screen', () => {
     vi.spyOn(endpoints, 'requirement').mockResolvedValue(REQ);
   });
 
+  it('shows findings against the existing system with their sources, and offers a re-run', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit', 'requirement.analyze']);
+    vi.spyOn(endpoints, 'analysis').mockResolvedValue({
+      ...VIEW,
+      findings: [
+        ...VIEW.findings,
+        {
+          ...finding('f6', 'conflict', 'high', 'Contradicts the frozen card rule'),
+          citations: [{ ref: 'REQ-003/BR-01', requirement_id: 'r3', requirement_key: 'REQ-003', title: 'Card policy', status: 'approved' }],
+        },
+        {
+          ...finding('f7', 'duplicate', 'high', 'May duplicate REQ-011'),
+          citations: [{ ref: 'REQ-011', requirement_id: 'r11', requirement_key: 'REQ-011', title: 'Beneficiaries', status: 'in_progress' }],
+        },
+        finding('f8', 'decision', 'medium', 'Open decision in Q-02'),
+      ],
+      grounding: { requirements_checked: 12, documents_checked: 2, passages: 9, new_answers: 2 },
+    });
+    const run = vi.spyOn(endpoints, 'runAgent').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=analysis');
+
+    expect(await screen.findByText('Checked against 12 other requirements and 2 documents in this project (9 relevant passages).')).toBeInTheDocument();
+    const groups = screen.getByRole('tablist', { name: 'Analysis findings' });
+    await user.click(within(groups).getByRole('tab', { name: 'Existing system · 2' }));
+    expect(screen.getByText('Conflict · high')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'REQ-003/BR-01 · Card policy · approved' })).toHaveAttribute('href', '/requirements/r3');
+    expect(screen.getByRole('link', { name: 'REQ-011 · Beneficiaries · in progress' })).toBeInTheDocument();
+    await user.click(within(groups).getByRole('tab', { name: 'Decisions · 1' }));
+    expect(screen.getByText('Open decision in Q-02')).toBeInTheDocument();
+
+    expect(screen.getByText(/2 answers were confirmed since this analysis/)).toBeInTheDocument();
+    const [rerun] = screen.getAllByRole('button', { name: 'Re-run analysis' });
+    if (rerun) await user.click(rerun);
+    expect(run).toHaveBeenCalledWith('r1', 'requirement_analyst');
+  });
+
   it('shows the summary, four finding groups, profile and next step', async () => {
     vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit', 'stakeholder.manage']);
     vi.spyOn(endpoints, 'analysis').mockResolvedValue(VIEW);

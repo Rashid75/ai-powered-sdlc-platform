@@ -13,10 +13,12 @@ from app.modules.agents.schemas import (
     AgentInfo,
     AgentToggle,
     AnalysisFinding,
+    AnalysisGrounding,
     AnalysisProfile,
     AnalysisQuestions,
     AnalysisRun,
     AnalysisView,
+    Citation,
     EvaluationIn,
     RunDetailOut,
     RunOut,
@@ -109,7 +111,7 @@ def analysis(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> A
             AgentRun.requirement_id == requirement_id,
             AgentRun.agent_key == "requirement_analyst",
         )
-        .order_by(AgentRun.created_at.desc())
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
         .limit(1)
     ).first()
     output = (run.output or {}) if run else {}
@@ -121,7 +123,18 @@ def analysis(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> A
     sections = sorted(
         {titles.get(q.section, q.section.replace("_", " ")) for q in drafts if q.section}
     )
+    # Answers confirmed after the latest run are not in its findings yet: offer a re-run.
+    grounding = output.get("grounding")
+    confirmed = {q.key for q in questions if q.status == "confirmed" and q.accepted_answer}
     return AnalysisView(
+        grounding=AnalysisGrounding(
+            requirements_checked=grounding.get("requirements_checked", 0),
+            documents_checked=grounding.get("documents_checked", 0),
+            passages=grounding.get("passages", 0),
+            new_answers=len(confirmed - set(grounding.get("answers_used", []))),
+        )
+        if run and run.status == "succeeded" and isinstance(grounding, dict)
+        else None,
         run=AnalysisRun(
             id=run.id,
             status=run.status,
@@ -156,6 +169,7 @@ def analysis(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> A
                 severity=f.severity,
                 question_id=f.question_id,
                 question_key=keys.get(f.question_id) if f.question_id else None,
+                citations=[Citation.model_validate(c) for c in f.citations],
             )
             for f in requirements.list_findings(session, requirement_id, open_only=True)
         ],
@@ -174,7 +188,7 @@ def list_runs(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> 
     rows = session.scalars(
         select(AgentRun)
         .where(AgentRun.requirement_id == requirement_id)
-        .order_by(AgentRun.created_at.desc())
+        .order_by(AgentRun.created_at.desc(), AgentRun.id.desc())
         .limit(100)
     )
     return [RunOut.model_validate(r) for r in rows]

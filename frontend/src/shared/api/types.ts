@@ -279,8 +279,20 @@ export interface AnalysisView {
     severity: string;
     question_id: Uuid | null;
     question_key: string | null;
+    citations?: Citation[];
   }[];
   questions: { drafts: number; mandatory: number; optional: number; sections: string[] };
+  /** What the latest run checked the requirement against, and answers confirmed since. */
+  grounding?: { requirements_checked: number; documents_checked: number; passages: number; new_answers: number } | null;
+}
+
+/** A source an existing-system finding is based on: another requirement, its item or document. */
+export interface Citation {
+  ref: string;
+  requirement_id: Uuid;
+  requirement_key: string;
+  title: string;
+  status: 'approved' | 'in_progress' | string;
 }
 
 /** What stands between the generated specification and sign-off (Generate screen). */

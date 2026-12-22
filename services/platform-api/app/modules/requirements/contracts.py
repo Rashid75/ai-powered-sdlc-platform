@@ -65,6 +65,7 @@ class FindingSummary(BaseModel):
     section: str | None
     status: str
     question_id: UUID | None
+    citations: list[dict[str, Any]] = []
 
 
 class VersionSummary(BaseModel):
@@ -231,6 +232,112 @@ def similar_requirements(
             scored.append((overlap, other.created_at, other))
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
     return [_req(r) for _, _, r in scored[:limit]]
+
+
+# Items that describe behaviour worth checking a new requirement against.
+_KNOWLEDGE_ITEMS = ("business_rule", "functional_requirement", "constraint", "nfr", "user_story")
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in _STOP_WORDS}
+
+
+def _body_text(body: dict[str, Any]) -> str:
+    return "; ".join(str(v) for v in body.values() if v)
+
+
+def project_knowledge(
+    session: Session,
+    requirement_id: UUID,
+    *,
+    documents: Sequence[dict[str, Any]] = (),
+    limit: int = 25,
+) -> dict[str, Any]:
+    """What the project already has, for checking a requirement against: passages from every other
+    requirement in the SAME project (its summary and its business rules, functional requirements,
+    constraints, NFRs and user stories), ranked by words in common with this requirement.
+
+    `documents` are accepted statements from the project's uploaded documentation; those attached to
+    another requirement are ranked with it. Approved requirements describe the current system; the
+    others are still in progress. Rejected requirements and rejected items are left out.
+    Deterministic, read-only, no model call: only the top `limit` passages are returned, never the
+    whole project."""
+    req = _load(session, requirement_id)
+    own = repository.items(session, req.id, include_rejected=False)
+    mine = _words(
+        " ".join(
+            [req.title, req.description, req.business_objective or ""]
+            + [f"{i.title} {_body_text(i.body)}" for i in own]
+        )
+    )
+    others = session.scalars(
+        select(Requirement)
+        .where(
+            Requirement.project_id == req.project_id,
+            Requirement.id != req.id,
+            Requirement.status != "rejected",
+        )
+        .order_by(Requirement.number)
+    ).all()
+    items: dict[UUID, list[RequirementItem]] = {}
+    if others:
+        for item in session.scalars(
+            select(RequirementItem).where(
+                RequirementItem.requirement_id.in_([r.id for r in others]),
+                RequirementItem.item_type.in_(_KNOWLEDGE_ITEMS),
+                RequirementItem.confirmation_state != "rejected",
+            )
+        ):
+            items.setdefault(item.requirement_id, []).append(item)
+    docs: dict[UUID, list[dict[str, Any]]] = {}
+    for d in documents:
+        docs.setdefault(d["requirement_id"], []).append(d)
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    for other in others:
+        base = {
+            "requirement_id": str(other.id),
+            "requirement_key": other.key,
+            "requirement_title": other.title,
+            "status": "approved" if other.status == "approved" else "in_progress",
+        }
+        summary = f"{other.title}. {other.description}"
+        if other.business_objective:
+            summary += f" Objective: {other.business_objective}"
+        passages = [{**base, "ref": other.key, "kind": "requirement", "text": summary[:1200]}]
+        for item in sorted(items.get(other.id, []), key=lambda i: i.key):
+            passages.append(
+                {
+                    **base,
+                    "ref": f"{other.key}/{item.key}",
+                    "kind": item.item_type,
+                    "text": f"{item.title}: {_body_text(item.body)}"[:800],
+                }
+            )
+        for d in docs.get(other.id, []):
+            where = f" (p. {d['page']})" if d.get("page") else ""
+            section = f"{d['section']}: " if d.get("section") else ""
+            passages.append(
+                {
+                    **base,
+                    "ref": f"{other.key}/{d['filename']}#{d['seq']}",
+                    "kind": "document",
+                    "source": f"{d['filename']}{where}",
+                    "text": f"{section}{d['text']}"[:800],
+                }
+            )
+        for p in passages:
+            overlap = len(mine & _words(p["text"]))
+            if overlap >= 2:
+                # Approved behaviour is what the system does today: rank it first on a tie.
+                scored.append((overlap, base["status"] == "approved", {**p, "relevance": overlap}))
+    scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    return {
+        "requirements_checked": len(others),
+        "documents_checked": len(
+            {d["document_id"] for d in documents if d["requirement_id"] != req.id}
+        ),
+        "passages": [p for _, _, p in scored[:limit]],
+    }
 
 
 _STOP_WORDS = frozenset(

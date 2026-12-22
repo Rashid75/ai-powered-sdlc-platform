@@ -561,6 +561,7 @@ def add_findings(
             section=f.get("section"),
             origin=origin,
             agent_run_id=agent_run_id,
+            citations=list(f.get("citations") or []),
             created_by=actor.id,
             updated_by=actor.id,
         )

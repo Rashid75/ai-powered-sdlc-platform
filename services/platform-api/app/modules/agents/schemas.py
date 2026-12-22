@@ -95,6 +95,17 @@ class AnalysisProfile(BaseModel):
     similar: list[SimilarRequirement]
 
 
+class Citation(BaseModel):
+    """A source an existing-system finding is based on: another requirement, one of its items, or
+    an accepted statement of its documentation."""
+
+    ref: str
+    requirement_id: UUID
+    requirement_key: str
+    title: str
+    status: str
+
+
 class AnalysisFinding(BaseModel):
     id: UUID
     kind: str
@@ -103,6 +114,16 @@ class AnalysisFinding(BaseModel):
     severity: str
     question_id: UUID | None
     question_key: str | None
+    citations: list[Citation] = []
+
+
+class AnalysisGrounding(BaseModel):
+    """What the latest run checked the requirement against, and what changed since."""
+
+    requirements_checked: int
+    documents_checked: int
+    passages: int
+    new_answers: int
 
 
 class AnalysisQuestions(BaseModel):
@@ -116,6 +137,7 @@ class AnalysisView(BaseModel):
     """Everything the AI analysis stage screen shows, assembled from the latest analyst run."""
 
     run: AnalysisRun | None
+    grounding: AnalysisGrounding | None = None
     profile: AnalysisProfile
     findings: list[AnalysisFinding]
     questions: AnalysisQuestions

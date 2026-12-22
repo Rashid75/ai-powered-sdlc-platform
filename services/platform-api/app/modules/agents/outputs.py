@@ -14,7 +14,19 @@ class _Out(BaseModel):
 
 
 class FindingOut(_Out):
-    kind: Literal["gap", "ambiguity", "assumption", "scope_question", "risk"]
+    kind: Literal[
+        "gap",
+        "ambiguity",
+        "assumption",
+        "scope_question",
+        "risk",
+        "conflict",
+        "duplicate",
+        "impact",
+        "reuse",
+        "dependency",
+        "decision",
+    ]
     title: (
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
         | None
@@ -22,6 +34,12 @@ class FindingOut(_Out):
     text: Str
     severity: Literal["low", "medium", "high"]
     section: str | None
+    citations: list[Short] = Field(
+        default_factory=list,
+        max_length=5,
+        description="Refs from read_project_knowledge this finding is based on, e.g. 'REQ-012' or "
+        "'REQ-012/BR-01'. Required for conflict, duplicate, impact, reuse and dependency.",
+    )
 
 
 class DraftQuestion(_Out):

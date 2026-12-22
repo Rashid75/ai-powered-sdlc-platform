@@ -189,6 +189,8 @@ def analyse(ctx: dict[str, Any]) -> dict[str, Any]:
             "high",
             "audit_compliance",
         )
+    _existing_system(ctx, add, findings, questions)
+    _open_decisions(ctx, add, findings, questions)
     systems = [name for name, hints in SYSTEM_HINTS.items() if any(h in text for h in hints)]
     impact_reason = (
         "money movement"
@@ -219,6 +221,123 @@ def analyse(ctx: dict[str, Any]) -> dict[str, Any]:
         "findings": findings[:40],
         "questions": questions[:30],
     }
+
+
+def _title_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z]{4,}", text.lower())}
+
+
+def _existing_system(
+    ctx: dict[str, Any],
+    add: Any,
+    findings: list[dict[str, Any]],
+    questions: list[dict[str, Any]],
+) -> None:
+    """Rules-engine version of the existing-system check: another requirement with nearly the same
+    title is a likely duplicate; otherwise strongly overlapping requirements are flagged as touching
+    existing (approved) or in-progress behaviour. It cannot tell a real conflict apart, so it never
+    reports one: the AI analyst does that."""
+    knowledge = ctx.get("read_project_knowledge") or {}
+    req = ctx["read_requirement"]
+    mine = _title_words(req["title"])
+    by_req: dict[str, list[dict[str, Any]]] = {}
+    for p in knowledge.get("passages", []):
+        by_req.setdefault(p["requirement_key"], []).append(p)
+    reported = 0
+    for key, passages in by_req.items():
+        if reported >= 3:
+            break
+        best = max(passages, key=lambda p: p["relevance"])
+        title = passages[0]["requirement_title"]
+        state = "approved" if passages[0]["status"] == "approved" else "still in progress"
+        theirs = _title_words(title)
+        common = mine & theirs
+        refs = [p["ref"] for p in sorted(passages, key=lambda p: -p["relevance"])[:3]]
+        citation = {"citations": refs}
+        if mine and theirs and len(common) >= max(2, round(0.66 * min(len(mine), len(theirs)))):
+            ok = add(
+                "duplicate",
+                f"May duplicate {key}",
+                f"{key} '{title}' ({state}) asks for something very similar. Check whether this "
+                "requirement should extend it instead.",
+                "high",
+            )
+            role, ask = (
+                "product_owner",
+                (
+                    f"Is this the same need as {key} '{title}', or is it different? If different, "
+                    "what does this one add?"
+                ),
+            )
+        elif best["relevance"] >= 3:
+            ok = add(
+                "impact",
+                f"Touches {key}",
+                f"This touches behaviour described in {key} '{title}' ({state}). Confirm whether "
+                "it changes how that works today.",
+                "medium",
+            )
+            role, ask = (
+                "solution_architect",
+                (f"Does this requirement change how {key} '{title}' works? If so, how?"),
+            )
+        else:
+            continue
+        if not ok:
+            continue
+        findings[-1].update(citation)
+        reported += 1
+        questions.append(
+            {
+                "text": ask,
+                "rationale": f"Overlaps with {key} in the same project",
+                "section": None,
+                "suggested_role": role,
+                "mandatory": False,
+                "options": [],
+                "finding_index": len(findings) - 1,
+            }
+        )
+
+
+def _open_decisions(
+    ctx: dict[str, Any],
+    add: Any,
+    findings: list[dict[str, Any]],
+    questions: list[dict[str, Any]],
+) -> None:
+    """Business choices left open in the requirement or a confirmed answer ('to be agreed')."""
+    req = ctx["read_requirement"]
+    texts = [
+        (
+            req.get("key") or "the requirement",
+            f"{req['description']} {req.get('business_objective') or ''}",
+        )
+    ]
+    texts += [(a["question_key"], a["answer"]) for a in ctx.get("read_confirmed_answers", [])]
+    for where, text in texts:
+        for sentence in _sentences(text):
+            if not UNDECIDED.search(sentence):
+                continue
+            quote = sentence[:200]
+            if add(
+                "decision",
+                f"Open decision in {where}",
+                f"'{quote}' leaves a business decision open.",
+                "medium",
+            ):
+                questions.append(
+                    {
+                        "text": f"Please decide: '{quote}'. What is the agreed value or rule?",
+                        "rationale": f"Left open in {where}",
+                        "section": None,
+                        "suggested_role": "product_owner",
+                        "mandatory": True,
+                        "options": [],
+                        "finding_index": len(findings) - 1,
+                    }
+                )
+            break
 
 
 # ---------------------------------------------------------------- answer checker

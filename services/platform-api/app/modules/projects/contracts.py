@@ -17,6 +17,7 @@ class ProjectSummary(BaseModel):
     status: str
     data_classification: str
     owner_id: UUID
+    description: str | None = None
 
 
 def _summary(p: object) -> ProjectSummary:

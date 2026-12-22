@@ -55,16 +55,19 @@ AGENTS: dict[str, AgentDefinition] = {
         AgentDefinition(
             key="requirement_analyst",
             name="Requirement Analyst",
-            description="Finds gaps, ambiguities, assumptions and risks against the template "
-            "and drafts clarification questions.",
+            description="Finds gaps, ambiguities, assumptions, risks and open business decisions, "
+            "checks the requirement against the project's other requirements (conflicts, "
+            "duplicates, impact, reuse, dependencies) and drafts clarification questions.",
             task="requirement_analysis",
-            prompt_version="analyst-v3",
+            prompt_version="analyst-v4",
             context_tools=(
                 "read_requirement",
                 "read_template",
                 "read_items",
                 "read_findings",
                 "read_questions",
+                "read_confirmed_answers",
+                "read_project_knowledge",
             ),
             authority_flag="draft_questions",
             instructions="Read the existing findings and questions first; skip anything they "
@@ -79,6 +82,26 @@ AGENTS: dict[str, AgentDefinition] = {
             "of this release (other formats, languages, channels, schedules, volumes).\n"
             "- risk: something that could cause harm if built as written (security, privacy, "
             "compliance, performance, operations).\n"
+            "- decision: a business choice nobody has made yet, in the requirement or in a "
+            "confirmed answer (a fee or limit 'to be agreed', 'the standard rate' without a value, "
+            "an option left open). Name who should decide.\n"
+            "Then check it against the existing project in read_project_knowledge: the project's "
+            "name and description give the context, and each passage comes from another "
+            "requirement of the same project. Approved passages describe how the system works "
+            "today; in_progress ones are still being specified. Report:\n"
+            "- conflict: it contradicts a passage (a different limit, rule, owner or behaviour "
+            "for the same thing).\n"
+            "- duplicate: another requirement already asks for substantially the same thing.\n"
+            "- impact: it changes existing behaviour, data or an integration a passage describes.\n"
+            "- reuse: a capability it needs already exists in a passage.\n"
+            "- dependency: it cannot be delivered or work without another requirement.\n"
+            "Every one of these five MUST cite the refs of the passages it is based on, copied "
+            "exactly; a finding without a real ref is discarded. Say in the text whether the other "
+            "requirement is approved or in progress. Sharing a topic is not enough: report only a "
+            "real clash, overlap or dependency. When no passage is relevant, report none.\n"
+            "read_confirmed_answers holds the answers stakeholders have confirmed since earlier "
+            "runs: never raise a gap or question an answer already settles, but do check each "
+            "answer for new conflicts, impacts and open decisions.\n"
             "Report a kind only when the requirement really shows it: never invent a finding to "
             "fill a kind, and never report one point twice under different kinds. Give each "
             "finding a short title and a one-sentence explanation that quotes or names the part "
@@ -92,7 +115,10 @@ AGENTS: dict[str, AgentDefinition] = {
             "role best placed to answer: product_owner for business value and scope, "
             "business_analyst for process and journeys, security for access and data "
             "protection, compliance_officer for regulation, qa_engineer for testability, "
-            "solution_architect for systems and integration.",
+            "solution_architect for systems and integration. Also draft a question for every "
+            "conflict, duplicate and decision, and for an impact or dependency a person must "
+            "confirm, asking which way it should go (product_owner for business choices, "
+            "solution_architect for systems).",
             output_model=AnalysisOutput,
             heuristic=heuristics.analyse,
         ),

@@ -260,6 +260,7 @@ class FindingOut(BaseModel):
     question_id: UUID | None
     resolution_note: str | None
     created_at: datetime
+    citations: list[dict[str, Any]] = []
 
 
 class FindingUpdate(BaseModel):

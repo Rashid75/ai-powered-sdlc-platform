@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.modules.documents import contracts as documents
 from app.modules.policies import contracts as policies
 from app.modules.projects import contracts as projects
 from app.modules.requirements import contracts as requirements
@@ -84,6 +85,26 @@ def read_trace_links(session: Session, rid: UUID) -> list[dict[str, Any]]:
     ]
 
 
+def read_project_knowledge(session: Session, rid: UUID) -> dict[str, Any]:
+    """The project this requirement belongs to, and the passages of its OTHER requirements and their
+    accepted document statements most relevant to this one (never other projects, never the whole
+    project). Each passage has a `ref`
+    that findings about the existing system must cite."""
+    r = requirements.load_requirement(session, rid)
+    project = projects.get_project(session, r.project_id)
+    knowledge = requirements.project_knowledge(
+        session, rid, documents=documents.accepted_statements(session, r.project_id)
+    )
+    return {
+        "project": {
+            "key": project.key if project else None,
+            "name": project.name if project else None,
+            "description": project.description if project else None,
+        },
+        **knowledge,
+    }
+
+
 def read_project_classification(session: Session, rid: UUID) -> str:
     r = requirements.load_requirement(session, rid)
     project = projects.get_project(session, r.project_id)
@@ -101,6 +122,7 @@ TOOLS: dict[str, Tool] = {
     "read_answer_warnings": read_answer_warnings,
     "read_decisions": read_decisions,
     "read_trace_links": read_trace_links,
+    "read_project_knowledge": read_project_knowledge,
 }
 
 
