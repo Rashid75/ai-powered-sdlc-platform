@@ -148,6 +148,27 @@ class RequirementOut(BaseModel):
     item_counts: dict[str, int] = Field(default_factory=dict)
 
 
+class RequirementDelete(BaseModel):
+    """The key is typed to confirm; the reason is kept on the requirement and in the audit trail."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_key: str = Field(max_length=20)
+    reason: str = Field(min_length=10, max_length=500)
+
+
+class DeletedRequirementOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    key: str
+    title: str
+    status: Status
+    deleted_at: datetime
+    deleted_by_name: str | None = None
+    delete_reason: str | None
+
+
 class RequirementListOut(BaseModel):
     items: list[RequirementOut]
     total: int

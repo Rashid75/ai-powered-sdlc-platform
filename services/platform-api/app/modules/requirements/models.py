@@ -88,6 +88,11 @@ class Requirement(AuditedEntity, Base):
     baseline_version_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     is_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     completeness: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # Soft delete: hidden everywhere and closed to every action, but kept (with its key, history
+    # and audit trail) so a project manager can restore it.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    delete_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class RequirementItem(AuditedEntity, Base):

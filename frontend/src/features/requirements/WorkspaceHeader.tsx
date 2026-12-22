@@ -4,10 +4,12 @@ import Check from '@mui/icons-material/Check';
 import FileDownloadOutlined from '@mui/icons-material/FileDownloadOutlined';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import MoreHoriz from '@mui/icons-material/MoreHoriz';
+import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
 import Chip from '@mui/material/Chip';
+import Divider from '@mui/material/Divider';
 import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
@@ -16,11 +18,13 @@ import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useState } from 'react';
+import { useNavigate } from 'react-router';
 
 import { endpoints } from '../../shared/api/endpoints';
 import type { Requirement } from '../../shared/api/types';
 import { humanize } from '../../shared/ui/format';
-import { MORE_VIEWS, STAGE_LABELS, STAGE_PURPOSE, STAGES } from './shared';
+import { DeleteRequirementDialog } from './RequirementDeletion';
+import { deleteBlocker, MORE_VIEWS, STAGE_LABELS, STAGE_PURPOSE, STAGES } from './shared';
 
 const STATUS_TONE: Record<string, { color: string; bg: string; border: string }> = {
   approved: { color: '#067647', bg: '#ECFDF3', border: '#ABEFC6' },
@@ -52,8 +56,13 @@ function download(filename: string, text: string) {
 }
 
 /** Key, status, title and the requirement-wide actions. */
-export function RequirementHeader({ req, onOpen }: { req: Requirement; onOpen: (view: string) => void }) {
+export function RequirementHeader({ req, onOpen, canDelete = false }: {
+  req: Requirement; onOpen: (view: string) => void; canDelete?: boolean;
+}) {
+  const navigate = useNavigate();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const blocker = deleteBlocker(req);
   const [busy, setBusy] = useState(false);
   const exportIt = async () => {
     setBusy(true);
@@ -97,7 +106,22 @@ export function RequirementHeader({ req, onOpen }: { req: Requirement; onOpen: (
           {MORE_VIEWS.map(([key, label]) => (
             <MenuItem key={key} onClick={() => { setAnchor(null); onOpen(key); }}>{label}</MenuItem>
           ))}
+          {canDelete && <Divider />}
+          {canDelete && (
+            <Tooltip title={blocker ?? ''} placement="left">
+              <span>
+                <MenuItem disabled={Boolean(blocker)} sx={{ color: 'error.main' }}
+                  onClick={() => { setAnchor(null); setDeleting(true); }}>
+                  <DeleteOutlined fontSize="small" sx={{ mr: 1 }} /> Delete requirement
+                </MenuItem>
+              </span>
+            </Tooltip>
+          )}
         </Menu>
+        {canDelete && (
+          <DeleteRequirementDialog req={req} open={deleting} onClose={() => setDeleting(false)}
+            onDeleted={() => void navigate(`/projects/${req.project_id}`)} />
+        )}
       </Stack>
     </Stack>
   );

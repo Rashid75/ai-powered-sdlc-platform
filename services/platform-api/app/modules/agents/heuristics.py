@@ -242,15 +242,20 @@ def _existing_system(
     mine = _title_words(req["title"])
     by_req: dict[str, list[dict[str, Any]]] = {}
     for p in knowledge.get("passages", []):
-        by_req.setdefault(p["requirement_key"], []).append(p)
+        # Project documentation has no requirement: group it by document.
+        by_req.setdefault(p["requirement_key"] or p["requirement_title"], []).append(p)
     reported = 0
     for key, passages in by_req.items():
         if reported >= 3:
             break
         best = max(passages, key=lambda p: p["relevance"])
         title = passages[0]["requirement_title"]
-        state = "approved" if passages[0]["status"] == "approved" else "still in progress"
-        theirs = _title_words(title)
+        status = passages[0]["status"]
+        documentation = status == "documentation"
+        state = {"approved": "approved", "documentation": "current-system documentation"}.get(
+            status, "still in progress"
+        )
+        theirs = set() if documentation else _title_words(title)
         common = mine & theirs
         refs = [p["ref"] for p in sorted(passages, key=lambda p: -p["relevance"])[:3]]
         citation = {"citations": refs}
@@ -273,13 +278,21 @@ def _existing_system(
             ok = add(
                 "impact",
                 f"Touches {key}",
-                f"This touches behaviour described in {key} '{title}' ({state}). Confirm whether "
-                "it changes how that works today.",
+                (
+                    f"This touches behaviour described in {title} ({state})."
+                    if documentation
+                    else f"This touches behaviour described in {key} '{title}' ({state})."
+                )
+                + " Confirm whether it changes how that works today.",
                 "medium",
             )
             role, ask = (
                 "solution_architect",
-                (f"Does this requirement change how {key} '{title}' works? If so, how?"),
+                (
+                    f"Does this requirement change what {title} describes? If so, how?"
+                    if documentation
+                    else f"Does this requirement change how {key} '{title}' works? If so, how?"
+                ),
             )
         else:
             continue

@@ -133,7 +133,7 @@ export function SourceDocumentsTab({ req, onChanged, can }: TabProps) {
               display: 'flex', alignItems: 'center', gap: 2, mx: 2.5, mb: 2.5, p: 2, borderRadius: 2, cursor: action.busy ? 'wait' : 'pointer',
               border: '1.5px dashed', borderColor: dragging ? 'primary.main' : 'divider', bgcolor: dragging ? 'primary.light' : 'background.default',
             }}>
-            <input hidden type="file" accept=".pdf,.docx,.txt,.md" aria-label="Upload a source document" disabled={action.busy}
+            <input hidden type="file" accept=".pdf,.docx,.xlsx,.txt,.md" aria-label="Upload a source document" disabled={action.busy}
               onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; upload(file); }} />
             <FileUploadOutlined sx={muted} />
             <div>
@@ -141,7 +141,7 @@ export function SourceDocumentsTab({ req, onChanged, can }: TabProps) {
                 <Box component="span" sx={{ color: 'primary.dark', fontWeight: 600 }}>{action.busy ? 'Uploading…' : 'Click to upload'}</Box> or drag and drop
               </Typography>
               <Typography variant="body2" sx={muted}>
-                PDF, DOCX, TXT or MD, up to 10 MB. Macro-enabled and password-protected files are refused.
+                PDF, DOCX, XLSX, TXT or MD, up to 10 MB. Macro-enabled and password-protected files are refused.
               </Typography>
             </div>
           </Box>

@@ -173,3 +173,73 @@ def test_uploading_a_failed_file_again_retries_it(
     again = _upload(db_client, req, "brd.md", BRD.encode())
     assert again.status_code == 201, again.text
     assert (again.json()["id"], again.json()["status"]) == (first["id"], "extracted")
+
+
+def _workbook(**extra: Any) -> bytes:
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Card limits"
+    ws.append(["Card type", "Rule", "Daily limit (SAR)"])
+    ws.append([None, None, None])
+    ws.append(["Corporate", "A frozen card must reject every new payment", 20000])
+    ws.append(["Corporate", "Limit increases need maker-checker approval", 50000.0])
+    ws.append(["Prepaid", "=SUM(C3:C4)", None])
+    hidden = wb.create_sheet("Internal notes")
+    hidden.append(["Note"])
+    hidden.append(["This hidden sheet must never be read into statements"])
+    hidden.sheet_state = "hidden"
+    out = BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def test_excel_rows_become_statements_with_sheet_and_row(db_client: TestClient, req: Any) -> None:
+    r = _upload(db_client, req, "card-policy.xlsx", _workbook())
+    assert r.status_code == 201, r.text
+    doc = r.json()
+    assert doc["status"] == "extracted", doc["error"]
+    stmts = db_client.get(f"/api/v1/documents/{doc['id']}/statements", headers=BA).json()
+    texts = [s["text"] for s in stmts]
+    frozen = next(s for s in stmts if "frozen card" in s["text"])
+    # Each row is read with its column headers, and points back to its sheet and row.
+    assert frozen["text"] == (
+        "Card type: Corporate; Rule: A frozen card must reject every new payment; "
+        "Daily limit (SAR): 20000."
+    )
+    assert frozen["section"] == "Card limits, row 3"
+    assert frozen["suggested_type"] == "business_rule"
+    assert any("Daily limit (SAR): 50000." in t for t in texts)
+    # Formulas are never evaluated or copied, and hidden sheets are not read.
+    assert not any("SUM(" in t or "hidden sheet" in t for t in texts)
+
+
+def test_unsafe_workbooks_are_refused(db_client: TestClient, req: Any) -> None:
+    import zipfile
+    from io import BytesIO
+
+    def with_extra(name: str) -> bytes:
+        out = BytesIO()
+        with (
+            zipfile.ZipFile(BytesIO(_workbook())) as src,
+            zipfile.ZipFile(out, "w") as dst,
+        ):
+            for item in src.infolist():
+                dst.writestr(item, src.read(item))
+            dst.writestr(name, b"x")
+        return out.getvalue()
+
+    macro = _upload(db_client, req, "macro.xlsx", with_extra("xl/vbaProject.bin"))
+    assert macro.status_code == 422
+    assert "macros" in macro.text
+    linked = _upload(
+        db_client, req, "linked.xlsx", with_extra("xl/externalLinks/externalLink1.xml")
+    )
+    assert linked.status_code == 422
+    assert "linked" in linked.text
+    fake = _upload(db_client, req, "fake.xlsx", b"PK\x03\x04 not really a zip")
+    assert fake.status_code == 422

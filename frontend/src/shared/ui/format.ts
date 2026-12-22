@@ -1,8 +1,11 @@
 import type { Task } from '../api/types';
 
 /** "ai_suggestion" -> "Ai suggestion"; codes are shown readably without a lookup table. */
+/** Words that read as acronyms ("qa_engineer" is "QA engineer", not "Qa engineer"). */
+const ACRONYMS: Record<string, string> = { qa: 'QA', ux: 'UX', ai: 'AI', api: 'API', nfr: 'NFR' };
+
 export function humanize(value: string): string {
-  const text = value.replace(/[_.]/g, ' ');
+  const text = value.replace(/[_.]/g, ' ').split(' ').map((w) => ACRONYMS[w] ?? w).join(' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 

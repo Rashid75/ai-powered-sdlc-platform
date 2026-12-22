@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { muted } from '../../shared/ui/styles';
 
 /** Matches the API's upload rules (documents module). */
-const ACCEPT = '.pdf,.docx,.txt,.md';
+const ACCEPT = '.pdf,.docx,.xlsx,.txt,.md';
 const MAX_BYTES = 10 * 1024 * 1024;
 
 const same = (a: File, b: File) => a.name === b.name && a.size === b.size;
@@ -39,7 +39,7 @@ export function AttachFiles({ files, onChange }: { files: File[]; onChange: (fil
         <Box sx={{ flexGrow: 1 }}>
           <Typography><strong>Have a document? Drop it here or <Box component="span" sx={{ color: 'primary.main', textDecoration: 'underline' }}>browse</Box></strong></Typography>
           <Typography variant="body2" sx={muted}>
-            Optional. BRD or spec: PDF, Word, text or Markdown · up to 10 MB. You choose which of its statements to use before AI analyses them.
+            Optional. BRD, spec or sheet: PDF, Word, Excel, text or Markdown · up to 10 MB. You choose which of its statements to use before AI analyses them.
           </Typography>
         </Box>
         <input hidden type="file" multiple accept={ACCEPT} aria-label="Supporting files"

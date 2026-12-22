@@ -15,6 +15,7 @@ from app.modules.requirements.export import to_markdown
 from app.modules.requirements.models import Requirement, RequirementItem
 from app.modules.requirements.schemas import (
     ConfirmIn,
+    DeletedRequirementOut,
     FindingCreate,
     FindingOut,
     FindingUpdate,
@@ -24,6 +25,7 @@ from app.modules.requirements.schemas import (
     QualityReportOut,
     RejectIn,
     RequirementCreate,
+    RequirementDelete,
     RequirementListOut,
     RequirementOut,
     RequirementUpdate,
@@ -134,6 +136,37 @@ def get_requirement(
     requirement_id: UUID, actor: CurrentActor, session: DbSession
 ) -> RequirementOut:
     return _out(session, [service.get_for(session, actor, requirement_id)])[0]
+
+
+@router.post("/requirements/{requirement_id}/delete", status_code=status.HTTP_204_NO_CONTENT)
+def delete_requirement(
+    requirement_id: UUID, data: RequirementDelete, actor: CurrentActor, session: DbSession
+) -> None:
+    """Project managers only; approved, locked and in-review requirements cannot be deleted."""
+    service.delete(session, actor, requirement_id, data)
+
+
+@router.get("/projects/{project_id}/requirements/deleted")
+def list_deleted_requirements(
+    project_id: UUID, actor: CurrentActor, session: DbSession
+) -> list[DeletedRequirementOut]:
+    rows = service.list_deleted(session, actor, project_id)
+    names = identity.get_users(session, [r.deleted_by for r in rows if r.deleted_by])
+    return [
+        DeletedRequirementOut.model_validate(r).model_copy(
+            update={"deleted_by_name": names[r.deleted_by].display_name}
+        )
+        if r.deleted_by in names
+        else DeletedRequirementOut.model_validate(r)
+        for r in rows
+    ]
+
+
+@router.post("/requirements/{requirement_id}/restore")
+def restore_requirement(
+    requirement_id: UUID, actor: CurrentActor, session: DbSession
+) -> RequirementOut:
+    return _out(session, [service.restore(session, actor, requirement_id)])[0]
 
 
 @router.patch("/requirements/{requirement_id}")

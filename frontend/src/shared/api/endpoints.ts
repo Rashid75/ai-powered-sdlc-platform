@@ -9,15 +9,16 @@ import type {
   AgentRun,
   AnalysisView,
   AnswerAssist,
-  Confirmation,
   Assignment,
   AuthConfig,
   ChangeRequest,
   Comment,
+  Confirmation,
   Conflict,
   Dashboard,
   Decision,
   DeletedProject,
+  DeletedRequirement,
   DirectoryUser,
   DocumentInfo,
   Finding,
@@ -71,6 +72,10 @@ export const endpoints = {
     post<Project>(`/projects/${id}/delete`, { confirm_key: confirmKey, reason }),
   deletedProjects: () => get<DeletedProject[]>('/projects/deleted'),
   restoreProject: (id: string) => post<Project>(`/projects/${id}/restore`),
+  deleteRequirement: (id: string, confirmKey: string, reason: string) =>
+    post<null>(`/requirements/${id}/delete`, { confirm_key: confirmKey, reason }),
+  deletedRequirements: (projectId: string) => get<DeletedRequirement[]>(`/projects/${projectId}/requirements/deleted`),
+  restoreRequirement: (id: string) => post<Requirement>(`/requirements/${id}/restore`),
   createProject: (body: { key: string; name: string; description?: string; data_classification: string }) =>
     post<Project>('/projects', body),
   /** The caller's effective permissions in one project (global roles plus project roles). */
@@ -109,6 +114,15 @@ export const endpoints = {
   createRequirement: (projectId: string, body: Record<string, unknown>) =>
     post<Requirement>(`/projects/${projectId}/requirements`, body),
   templates: () => get<Template[]>('/templates'),
+  /** A new version of a template (template managers); the old version is retired. */
+  publishTemplateVersion: (template: Template, changes: Partial<Template>, changeNote: string) => {
+    const { name, description, requirement_type, mandatory_sections, mandatory_stakeholder_roles, approval_roles,
+      question_bank, min_quality_score, ai_authority } = { ...template, ...changes };
+    return post<Template>(`/templates/${template.id}/versions`, {
+      name, description, requirement_type, mandatory_sections, mandatory_stakeholder_roles, approval_roles,
+      question_bank, min_quality_score, ai_authority, change_note: changeNote,
+    });
+  },
 
   requirement: (id: string) => get<Requirement>(r(id)),
   updateRequirement: (id: string, body: Record<string, unknown>) => patch<Requirement>(r(id), body),
@@ -193,6 +207,17 @@ export const endpoints = {
     return post<DocumentInfo>(`${r(id)}/documents`, form);
   },
   /** Read the stored file again after its first reading failed. */
+  /** Project-level "Current system" documentation (not attached to a requirement). */
+  projectDocuments: (projectId: string) => get<DocumentInfo[]>(`/projects/${projectId}/documents`),
+  uploadProjectDocument: async (projectId: string, file: File, onProgress?: (percent: number) => void) => {
+    const form = new FormData();
+    form.append('file', file);
+    const response = await api.post<DocumentInfo>(`/projects/${projectId}/documents`, form, {
+      onUploadProgress: (e) => { if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100)); },
+    });
+    return response.data;
+  },
+  deleteDocument: async (docId: string) => { await api.delete(`/documents/${docId}`); },
   retryDocument: (docId: string) => post<DocumentInfo>(`/documents/${docId}/retry`),
   statements: (docId: string) => get<Statement[]>(`/documents/${docId}/statements`),
   acceptStatements: (docId: string, ids: string[]) =>

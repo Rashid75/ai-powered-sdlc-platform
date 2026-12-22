@@ -72,6 +72,97 @@ describe('Projects & requirements', () => {
     expect(await screen.findByText('No requirements match')).toBeInTheDocument();
   });
 
+  it('lists current-system documents, uploads one and reviews its statements', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit']);
+    const doc = {
+      id: 'd1', filename: 'card-policy.xlsx', size_bytes: 4096, status: 'extracted', page_count: null, error: null,
+      pending: 2, accepted: 1, rejected: 0, requirement_id: null, created_at: '2026-12-22T09:00:00Z',
+    };
+    vi.mocked(endpoints.projectDocuments).mockResolvedValue([doc]);
+    const upload = vi.spyOn(endpoints, 'uploadProjectDocument').mockResolvedValue(doc);
+    vi.spyOn(endpoints, 'statements').mockResolvedValue([
+      { id: 's1', seq: 1, text: 'Card type: Corporate; Rule: A frozen card must reject every new payment.', page: null,
+        section: 'Card limits, row 3', suggested_type: 'business_rule', confidence: 0.7, status: 'pending' },
+      { id: 's2', seq: 2, text: 'Card type: Prepaid; Rule: Prepaid cards cannot be frozen.', page: null,
+        section: 'Card limits, row 4', suggested_type: 'business_rule', confidence: 0.7, status: 'pending' },
+    ]);
+    const accept = vi.spyOn(endpoints, 'acceptStatements').mockResolvedValue({ accepted: 2 });
+    // Let the test drop a file type the picker would hide, as drag and drop can.
+    const user = userEvent.setup({ applyAccept: false });
+    renderApp('/projects/p1?tab=current-system');
+
+    const section = await screen.findByRole('region', { name: 'Current system' });
+    expect(await within(section).findByText('card-policy.xlsx')).toBeInTheDocument();
+    expect(within(section).getByText(/2 pending · 1 accepted · 0 rejected/)).toBeInTheDocument();
+    // Deleting needs project.manage, which this user does not have.
+    expect(within(section).queryByRole('button', { name: 'Delete card-policy.xlsx' })).not.toBeInTheDocument();
+
+    // Several files at once in the upload dialog; the wrong type is flagged and never sent.
+    await user.click(within(section).getByRole('button', { name: 'Add documents' }));
+    const modal = await screen.findByRole('dialog', { name: 'Add current-system documents' });
+    const pdf = new File(['x'], 'process.pdf', { type: 'application/pdf' });
+    const sheet = new File(['y'], 'limits.xlsx');
+    const exe = new File(['z'], 'tool.exe');
+    await user.upload(within(modal).getByLabelText('Choose files to upload'), [pdf, sheet, exe]);
+    const files = within(modal).getByRole('list', { name: 'Files to upload' });
+    expect(within(files).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(files).getByText('This file type is not accepted.')).toBeInTheDocument();
+    await user.click(within(files).getByRole('button', { name: 'Remove tool.exe' }));
+    await user.click(within(modal).getByRole('button', { name: 'Upload 2 files' }));
+    expect(await within(modal).findByText(/2 documents uploaded/)).toBeInTheDocument();
+    expect(upload).toHaveBeenCalledTimes(2);
+    expect(upload.mock.calls.map((c) => [c[0], c[1]])).toEqual([['p1', pdf], ['p1', sheet]]);
+    await user.click(within(modal).getByRole('button', { name: 'Done' }));
+
+    await user.click(await within(section).findByRole('button', { name: 'Review statements' }));
+    const dialog = await screen.findByRole('dialog', { name: 'card-policy.xlsx' });
+    await user.click(await within(dialog).findByRole('checkbox', { name: 'Select all pending statements' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Accept as current system (2)' }));
+    expect(accept).toHaveBeenCalledWith('d1', ['s1', 's2']);
+  });
+
+  it('shows sections as tabs with counts and pages long requirement lists', async () => {
+    const member = (id: string, name: string) => ({
+      user_id: id, display_name: name, email: `${id}@example.test`, job_title: null, project_roles: ['business_analyst'],
+    });
+    vi.spyOn(endpoints, 'members').mockResolvedValue([member('u1', 'Bilal Analyst'), member('u2', 'Omar Owner')] as never);
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+
+    const tabs = await screen.findByRole('tablist', { name: 'Project sections' });
+    expect(within(tabs).getByRole('tab', { name: /Requirements/ })).toHaveAttribute('aria-selected', 'true');
+    expect(await within(tabs).findByRole('tab', { name: 'Members 2' })).toBeInTheDocument();
+    expect(within(tabs).getByRole('tab', { name: /^Current system \d+$/ })).toBeInTheDocument();
+    // Rows are numbered, and the list is paged on the server.
+    const table = await screen.findByRole('table', { name: 'Requirements' });
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent(/^1/);
+    expect(endpoints.requirements).toHaveBeenCalledWith('p1', expect.objectContaining({ limit: 10, offset: 0 }));
+    expect(screen.getByText('1–2 of 2')).toBeInTheDocument();
+
+    await user.click(within(tabs).getByRole('tab', { name: 'Members 2' }));
+    const members = await screen.findByRole('table', { name: 'Members' });
+    expect(within(members).getAllByRole('row')[2]).toHaveTextContent(/^2.*Omar Owner/);
+    expect(screen.queryByRole('table', { name: 'Requirements' })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Search members' }), 'omar');
+    expect(within(members).getAllByRole('row')).toHaveLength(2);
+  });
+
+  it('lets project managers restore a deleted requirement', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['project.manage']);
+    vi.mocked(endpoints.deletedRequirements).mockResolvedValue([{
+      id: 'r9', key: 'REQ-9', title: 'Old payroll idea', status: 'draft', deleted_at: '2026-12-22T09:00:00Z',
+      deleted_by_name: 'Priya Manager', delete_reason: 'Raised twice by mistake',
+    }]);
+    const restore = vi.spyOn(endpoints, 'restoreRequirement').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/projects/p1');
+    await user.click(await screen.findByRole('button', { name: 'Show deleted requirements (1)' }));
+    const table = await screen.findByRole('table', { name: 'Deleted requirements' });
+    expect(within(table).getByText('Raised twice by mistake')).toBeInTheDocument();
+    await user.click(within(table).getByRole('button', { name: 'Restore REQ-9' }));
+    expect(restore).toHaveBeenCalledWith('r9');
+  });
+
   it('offers a new requirement only to people who can create one', async () => {
     vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.create']);
     renderApp('/projects/p1');

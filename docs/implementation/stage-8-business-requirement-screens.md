@@ -78,6 +78,24 @@ No AI step approves, confirms or signs anything.
 - **Not built:** permanent erasure. It should follow the retention schedule as a separate, approved purge job, not a button.
 - Endpoints: `POST /projects/{id}/delete`, `GET /projects/deleted` (administrators), `POST /projects/{id}/restore` (administrators). Tests: `tests/test_project_delete.py`.
 
+## Changing who is involved in a template (added 2026-12-22)
+
+- **Who:** template managers (`template.manage`, administrators). **Templates & policies → Who is involved → Change** opens a dialog with each role and two boxes: **Takes part** and **Signs off**.
+- **Rules:** at least one role must sign off; only known roles are accepted. Removing the compliance officer's or security's sign-off shows a warning to agree it with compliance and record that in the reason.
+- **Versioned, never edited in place:** saving publishes the next version (`POST /templates/{id}/versions`) and retires the old one. Requirements already started keep the version they began with; new ones use the new version.
+- **Reason required:** a new version must carry `change_note` (10 to 500 characters). The audit event `template.version_published` stores it, the previous version number, and the before and after of who takes part, who signs off, the quality bar and AI authority.
+- Tests: `tests/test_policies.py`, `src/test/templates.test.tsx`.
+
+## Deleting a requirement (added 2026-12-22)
+
+- **Who:** a project manager or product owner of the project (`project.manage`). The requirement's **More** menu shows **Delete requirement**; the person types the requirement key and a reason of at least 10 characters.
+- **When it is refused (409):** an approved or locked baseline (change it through a change request instead) and a requirement awaiting review or sign-off (request changes first). The menu item is disabled with the reason.
+- **What happens (soft delete):** the time, the person and the reason are stored on the requirement. It disappears from the project list and its counts, the dashboard and task lists, and the Requirement Analyst's existing-system checks (with its documents); direct links return 404 and nothing can be done to it. Versions, items, answers and the audit trail are kept.
+- **Restore:** project managers see **Show deleted requirements (N)** under the project's requirement list, with who deleted each one, when and why. **Restore** brings it back exactly as it was. Its key is never reused.
+- **Audit:** `requirement.deleted` (with the reason, status and stage) and `requirement.restored`.
+- **Migration `0029`:** `requirements.deleted_at`, `deleted_by`, `delete_reason`.
+- Endpoints: `POST /requirements/{id}/delete`, `GET /projects/{id}/requirements/deleted`, `POST /requirements/{id}/restore`. Tests: `tests/test_requirement_delete.py`, `src/test/requirementDelete.test.tsx`.
+
 ## External tools: UI kept, not implemented
 
 | Where | What the user sees | How to proceed without it |

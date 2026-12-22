@@ -70,6 +70,10 @@ describe('AI analysis screen', () => {
           ...finding('f7', 'duplicate', 'high', 'May duplicate REQ-011'),
           citations: [{ ref: 'REQ-011', requirement_id: 'r11', requirement_key: 'REQ-011', title: 'Beneficiaries', status: 'in_progress' }],
         },
+        {
+          ...finding('f9', 'impact', 'medium', 'Touches card-policy.xlsx'),
+          citations: [{ ref: 'DOC/card-policy.xlsx#4', requirement_id: null, requirement_key: null, title: 'card-policy.xlsx', status: 'documentation', document_id: 'd1' }],
+        },
         finding('f8', 'decision', 'medium', 'Open decision in Q-02'),
       ],
       grounding: { requirements_checked: 12, documents_checked: 2, passages: 9, new_answers: 2 },
@@ -80,10 +84,11 @@ describe('AI analysis screen', () => {
 
     expect(await screen.findByText('Checked against 12 other requirements and 2 documents in this project (9 relevant passages).')).toBeInTheDocument();
     const groups = screen.getByRole('tablist', { name: 'Analysis findings' });
-    await user.click(within(groups).getByRole('tab', { name: 'Existing system · 2' }));
+    await user.click(within(groups).getByRole('tab', { name: 'Existing system · 3' }));
     expect(screen.getByText('Conflict · high')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'REQ-003/BR-01 · Card policy · approved' })).toHaveAttribute('href', '/requirements/r3');
     expect(screen.getByRole('link', { name: 'REQ-011 · Beneficiaries · in progress' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'DOC/card-policy.xlsx#4 · card-policy.xlsx · current system' })).toHaveAttribute('href', '/projects/p1?tab=current-system');
     await user.click(within(groups).getByRole('tab', { name: 'Decisions · 1' }));
     expect(screen.getByText('Open decision in Q-02')).toBeInTheDocument();
 

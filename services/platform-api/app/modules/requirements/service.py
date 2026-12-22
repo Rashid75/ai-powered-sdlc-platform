@@ -38,6 +38,7 @@ from app.modules.requirements.schemas import (
     ItemCreate,
     ItemUpdate,
     RequirementCreate,
+    RequirementDelete,
     RequirementUpdate,
     SourceIn,
     TraceLinkIn,
@@ -63,6 +64,67 @@ def get_for(session: Session, actor: Actor, requirement_id: UUID) -> Requirement
 
 def require_perm(session: Session, actor: Actor, req: Requirement, perm: Permission) -> None:
     identity.require(session, actor, perm, req.project_id)
+
+
+# Statuses whose record must stay: an approved baseline is changed through a change request, and
+# one awaiting review or sign-off is withdrawn by requesting changes first.
+_UNDELETABLE = {"approved": "is an approved baseline", "in_review": "is awaiting review"}
+
+
+def delete(session: Session, actor: Actor, requirement_id: UUID, data: RequirementDelete) -> None:
+    """Soft delete by a project manager: hidden and closed to everyone, every record kept, and
+    restorable from the project's deleted requirements."""
+    req = get_for(session, actor, requirement_id)
+    require_perm(session, actor, req, Permission.PROJECT_MANAGE)
+    projects.ensure_active(session, actor, req.project_id)
+    reason = _UNDELETABLE.get(req.status) or ("is locked" if req.is_locked else None)
+    if reason:
+        raise BusinessRuleError(f"{req.key} {reason} and cannot be deleted")
+    if data.confirm_key.strip().upper() != req.key:
+        raise BusinessRuleError(f"Type the requirement key {req.key} to confirm")
+    req.deleted_at, req.deleted_by = datetime.now(UTC), actor.id
+    req.delete_reason, req.updated_by = data.reason.strip(), actor.id
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="requirement.deleted",
+        entity_type="requirement",
+        entity_id=req.id,
+        project_id=req.project_id,
+        summary=f"Deleted {req.key}",
+        metadata={"reason": req.delete_reason, "status": req.status, "stage": req.stage},
+    )
+
+
+def list_deleted(session: Session, actor: Actor, project_id: UUID) -> list[Requirement]:
+    projects.get_visible_project(session, actor, project_id)
+    identity.require(session, actor, Permission.PROJECT_MANAGE, project_id)
+    return list(repository.list_deleted(session, project_id))
+
+
+def restore(session: Session, actor: Actor, requirement_id: UUID) -> Requirement:
+    """Brings a deleted requirement back exactly as it was."""
+    req = repository.get_deleted(session, requirement_id)
+    if req is None or not identity.has_permission(
+        session, actor, Permission.PROJECT_VIEW, req.project_id
+    ):
+        raise NotFoundError("Deleted requirement not found")
+    identity.require(session, actor, Permission.PROJECT_MANAGE, req.project_id)
+    projects.ensure_active(session, actor, req.project_id)
+    req.deleted_at = req.deleted_by = req.delete_reason = None
+    req.updated_by = actor.id
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="requirement.restored",
+        entity_type="requirement",
+        entity_id=req.id,
+        project_id=req.project_id,
+        summary=f"Restored {req.key}",
+    )
+    return req
 
 
 def ensure_editable(req: Requirement) -> None:

@@ -2,8 +2,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.modules.audit.models import AuditEvent
 from tests.factories import as_user, make_team
 
 pytestmark = pytest.mark.db
@@ -62,6 +64,12 @@ def test_new_version_deactivates_previous(db_client: TestClient, team: Any) -> N
         headers=h,
         json=_template_body(min_quality_score=90),
     )
+    assert r.status_code == 422  # a new version must say why it changed
+    r = db_client.post(
+        f"/api/v1/templates/{first['id']}/versions",
+        headers=h,
+        json={**_template_body(min_quality_score=90), "change_note": "Raise the quality bar"},
+    )
     assert r.status_code == 201, r.text
     assert r.json()["version"] == 2
     versions = db_client.get(f"/api/v1/templates/{first['id']}/versions", headers=h).json()
@@ -76,3 +84,37 @@ def test_template_validation(db_client: TestClient, team: Any) -> None:
     assert db_client.post("/api/v1/templates", headers=h, json=no_approvers).status_code == 422
     unknown_flag = _template_body(code="x_flag", ai_authority={"approve_requirements": True})
     assert db_client.post("/api/v1/templates", headers=h, json=unknown_flag).status_code == 422
+
+
+def test_changing_who_is_involved_is_a_new_audited_version(
+    db_client: TestClient, team: Any, db_session: Session
+) -> None:
+    admin = as_user("admin@example.test")
+    first = db_client.post(
+        "/api/v1/templates", headers=admin, json=_template_body(code="card_controls")
+    ).json()
+    body = {
+        **_template_body(
+            mandatory_stakeholder_roles=["security", "business_analyst"],
+            approval_roles=["product_owner", "compliance_officer"],
+        ),
+        "change_note": "Card changes need security input and compliance sign-off",
+    }
+    url = f"/api/v1/templates/{first['id']}/versions"
+    assert db_client.post(url, headers=as_user("pm@example.test"), json=body).status_code == 403
+    nobody = {**body, "approval_roles": []}
+    assert db_client.post(url, headers=admin, json=nobody).status_code == 422
+    unknown = {**body, "mandatory_stakeholder_roles": ["intern"]}
+    assert db_client.post(url, headers=admin, json=unknown).status_code == 422
+
+    r = db_client.post(url, headers=admin, json=body)
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["mandatory_stakeholder_roles"] == ["business_analyst", "security"]
+    assert out["approval_roles"] == ["compliance_officer", "product_owner"]
+    event = db_session.scalar(
+        select(AuditEvent).where(AuditEvent.action == "template.version_published")
+    )
+    assert event is not None
+    assert event.event_metadata["change_note"] == body["change_note"]
+    assert event.changes["mandatory_stakeholder_roles"]["to"] == ["business_analyst", "security"]

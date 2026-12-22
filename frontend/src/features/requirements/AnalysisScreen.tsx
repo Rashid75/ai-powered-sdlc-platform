@@ -42,13 +42,16 @@ const KIND_LABEL: Record<string, string> = {
 };
 
 /** Where an existing-system finding comes from; each chip opens the requirement it cites. */
-function Sources({ citations }: { citations: Citation[] }) {
+const CITED_AS: Record<string, string> = { approved: 'approved', documentation: 'current system' };
+
+function Sources({ citations, projectId }: { citations: Citation[]; projectId: string }) {
   return (
     <Stack direction="row" sx={{ gap: 0.75, flexWrap: 'wrap', mt: 1 }} aria-label="Sources">
       {citations.map((c) => (
         <Chip key={c.ref} size="small" variant="outlined" clickable component={RouterLink}
-          to={`/requirements/${c.requirement_id}`}
-          label={`${c.ref} · ${c.title} · ${c.status === 'approved' ? 'approved' : 'in progress'}`}
+          // Project documentation lives on the project page; everything else on its requirement.
+          to={c.requirement_id ? `/requirements/${c.requirement_id}` : `/projects/${projectId}?tab=current-system`}
+          label={`${c.ref} · ${c.title} · ${CITED_AS[c.status] ?? 'in progress'}`}
           sx={{ maxWidth: '100%' }} />
       ))}
     </Stack>
@@ -103,7 +106,7 @@ function FindingRow({ finding, req, can, onChanged }: { finding: Finding } & Tab
         <Box sx={{ flexGrow: 1 }}>
           <Typography sx={{ fontWeight: 600 }}>{finding.title ?? finding.text}</Typography>
           {finding.title && <Typography variant="body2" color="text.secondary">{finding.text}</Typography>}
-          {finding.citations && finding.citations.length > 0 && <Sources citations={finding.citations} />}
+          {finding.citations && finding.citations.length > 0 && <Sources citations={finding.citations} projectId={req.project_id} />}
           {finding.question_key && (
             <Typography variant="caption" color="text.secondary">
               Question {finding.question_key} drafted

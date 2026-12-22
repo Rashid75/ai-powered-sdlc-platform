@@ -60,6 +60,16 @@ export interface DeletedProject {
   delete_reason: string | null;
 }
 
+export interface DeletedRequirement {
+  id: Uuid;
+  key: string;
+  title: string;
+  status: string;
+  deleted_at: string;
+  deleted_by_name: string | null;
+  delete_reason: string | null;
+}
+
 export interface Requirement {
   id: Uuid;
   project_id: Uuid;
@@ -289,10 +299,12 @@ export interface AnalysisView {
 /** A source an existing-system finding is based on: another requirement, its item or document. */
 export interface Citation {
   ref: string;
-  requirement_id: Uuid;
-  requirement_key: string;
+  /** Null for project-level "Current system" documentation. */
+  requirement_id: Uuid | null;
+  requirement_key: string | null;
   title: string;
-  status: 'approved' | 'in_progress' | string;
+  status: 'approved' | 'in_progress' | 'documentation' | string;
+  document_id?: Uuid | null;
 }
 
 /** What stands between the generated specification and sign-off (Generate screen). */
@@ -343,6 +355,8 @@ export interface DocumentInfo {
   error: string | null;
   pending: number;
   accepted: number;
+  rejected?: number;
+  requirement_id?: Uuid | null;
   created_at: string;
 }
 

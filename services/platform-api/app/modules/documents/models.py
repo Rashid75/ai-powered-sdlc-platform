@@ -4,11 +4,13 @@ from sqlalchemy import (
     CheckConstraint,
     Float,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -19,15 +21,25 @@ SCHEMA = "documents"
 
 
 class Document(AuditedEntity, Base):
+    """A source document of one requirement, or (requirement_id NULL) project-level documentation
+    of the current system."""
+
     __tablename__ = "documents"
     __table_args__ = (
         UniqueConstraint("requirement_id", "sha256"),
         CheckConstraint("status IN ('uploaded', 'extracted', 'failed')", name="status"),
+        Index(
+            "uq_documents_project_sha256",
+            "project_id",
+            "sha256",
+            unique=True,
+            postgresql_where=text("requirement_id IS NULL"),
+        ),
         {"schema": SCHEMA},
     )
 
     project_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
-    requirement_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    requirement_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), index=True)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     content_type: Mapped[str] = mapped_column(String(100), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -61,7 +73,7 @@ class Statement(AuditedEntity, Base):
     document_id: Mapped[UUID] = mapped_column(
         ForeignKey(f"{SCHEMA}.documents.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    requirement_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False, index=True)
+    requirement_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), index=True)
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     page: Mapped[int | None] = mapped_column(Integer)

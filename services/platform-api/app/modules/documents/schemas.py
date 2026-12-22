@@ -19,7 +19,7 @@ class DocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    requirement_id: UUID
+    requirement_id: UUID | None
     filename: str
     content_type: str
     size_bytes: int
@@ -31,6 +31,7 @@ class DocumentOut(BaseModel):
     created_by: UUID
     pending: int = 0
     accepted: int = 0
+    rejected: int = 0
 
 
 class StatementOut(BaseModel):

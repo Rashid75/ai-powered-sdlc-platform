@@ -24,7 +24,10 @@ import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
 import type { TabProps } from '../shared';
 
-function Statements({ docId, onChanged }: { docId: string; onChanged: () => void }) {
+/** Review a document's extracted statements: select pending ones, then accept or reject them. */
+export function Statements({ docId, onChanged, acceptLabel = 'Accept as draft items', canEdit = true }: {
+  docId: string; onChanged: () => void; acceptLabel?: string; canEdit?: boolean;
+}) {
   const [tick, setTick] = useState(0);
   const state = useApi(() => endpoints.statements(docId), `${docId}|${tick}`);
   const [selected, setSelected] = useState<string[]>([]);
@@ -32,26 +35,45 @@ function Statements({ docId, onChanged }: { docId: string; onChanged: () => void
   const done = () => { setSelected([]); setTick((t) => t + 1); onChanged(); };
   return (
     <Loadable state={state}>
-      {(rows) => (
+      {(rows) => {
+        const pendingIds = rows.filter((s) => s.status === 'pending').map((s) => s.id);
+        return (
         <>
-          <Stack direction="row" spacing={1} sx={{ my: 1 }}>
-            <Button size="small" variant="contained" disabled={!selected.length || action.busy}
-              onClick={() => void action.run(() => endpoints.acceptStatements(docId, selected), done)}>
-              Accept as draft items ({selected.length})
-            </Button>
-            <Button size="small" disabled={!selected.length || action.busy}
-              onClick={() => void action.run(() => endpoints.rejectStatements(docId, selected), done)}>
-              Reject
-            </Button>
-          </Stack>
+          {canEdit && (
+            <Stack direction="row" spacing={1} sx={{ my: 1, flexWrap: 'wrap' }}>
+              <Button size="small" variant="contained" disabled={!selected.length || action.busy}
+                onClick={() => void action.run(() => endpoints.acceptStatements(docId, selected), done)}>
+                {acceptLabel} ({selected.length})
+              </Button>
+              <Button size="small" disabled={!selected.length || action.busy}
+                onClick={() => void action.run(() => endpoints.rejectStatements(docId, selected), done)}>
+                Reject
+              </Button>
+              {selected.length > 0 && (
+                <Button size="small" color="inherit" disabled={action.busy} onClick={() => setSelected([])}>
+                  Clear selection
+                </Button>
+              )}
+            </Stack>
+          )}
           <ActionError error={action.error} />
           <Table size="small">
-            <TableHead><TableRow><TableCell padding="checkbox" /><TableCell>Statement</TableCell><TableCell>Where</TableCell><TableCell>Suggested type</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
+            <TableHead><TableRow>
+              <TableCell padding="checkbox">
+                {canEdit && (
+                  <Checkbox size="small" disabled={pendingIds.length === 0}
+                    checked={pendingIds.length > 0 && selected.length === pendingIds.length}
+                    indeterminate={selected.length > 0 && selected.length < pendingIds.length}
+                    slotProps={{ input: { 'aria-label': 'Select all pending statements' } }}
+                    onChange={(e) => setSelected(e.target.checked ? pendingIds : [])} />
+                )}
+              </TableCell>
+              <TableCell>Statement</TableCell><TableCell>Where</TableCell><TableCell>Suggested type</TableCell><TableCell>Status</TableCell></TableRow></TableHead>
             <TableBody>
               {rows.map((s) => (
                 <TableRow key={s.id}>
                   <TableCell padding="checkbox">
-                    <Checkbox size="small" disabled={s.status !== 'pending'} checked={selected.includes(s.id)}
+                    <Checkbox size="small" disabled={!canEdit || s.status !== 'pending'} checked={selected.includes(s.id)}
                       slotProps={{ input: { 'aria-label': `Select statement ${s.seq}` } }}
                       onChange={(e) => setSelected(e.target.checked ? [...selected, s.id] : selected.filter((x) => x !== s.id))} />
                   </TableCell>
@@ -64,7 +86,8 @@ function Statements({ docId, onChanged }: { docId: string; onChanged: () => void
             </TableBody>
           </Table>
         </>
-      )}
+        );
+      }}
     </Loadable>
   );
 }
@@ -114,7 +137,7 @@ export function DocumentsTab({ req, onChanged, can }: TabProps) {
             display: 'block', textAlign: 'center', p: 3.5, mb: 2.5, borderRadius: 3, cursor: action.busy ? 'wait' : 'pointer',
             border: '1px dashed', borderColor: dragging ? 'primary.main' : 'divider', bgcolor: dragging ? 'primary.light' : '#FCFCFD',
           }}>
-          <input hidden type="file" accept=".pdf,.docx,.txt,.md" aria-label="Upload a source document" disabled={action.busy}
+          <input hidden type="file" accept=".pdf,.docx,.xlsx,.txt,.md" aria-label="Upload a source document" disabled={action.busy}
             onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; upload(file); }} />
           <Box sx={{ width: 44, height: 44, mx: 'auto', mb: 1.5, display: 'grid', placeItems: 'center', borderRadius: 2.5, bgcolor: '#F2F4F7', color: 'text.secondary' }}>
             <FileUploadOutlined fontSize="small" />
@@ -123,7 +146,7 @@ export function DocumentsTab({ req, onChanged, can }: TabProps) {
             <Box component="span" sx={{ color: 'primary.main', fontWeight: 600 }}>{action.busy ? 'Uploading…' : 'Click to upload'}</Box> or drag and drop
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            PDF, DOCX, TXT or MD, up to 10 MB. Files are parsed, never executed. Macro-enabled and password-protected files are refused.
+            PDF, DOCX, XLSX, TXT or MD, up to 10 MB. Files are parsed, never executed. Macro-enabled and password-protected files are refused.
           </Typography>
         </Box>
       )}

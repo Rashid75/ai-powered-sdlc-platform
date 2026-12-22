@@ -100,8 +100,38 @@ same agent gets two more read-only tools and six more finding kinds.
 - **Data protection:** passages stay inside the project, so they inherit its classification, and
   the classification-to-provider rules decide which AI provider may see them. For example, a
   Confidential project is never sent to a provider approved only for Internal data.
-- **Next:** a project-level **Current system** section for documentation not tied to a
-  requirement (upload, then a local folder, GitHub and Confluence), feeding the same tool.
+- **Project documentation (added 2026-12-22, prompt analyst-v5):** the project page has a
+  **Current system** section, described below. Its accepted statements reach the analyst as
+  `documentation` passages, cited as `DOC/<file>#<n>`. Their source chips open the project page.
+
+## Current system documents and Excel reading (added 2026-12-22)
+
+- **Excel (XLSX)** joins PDF, DOCX, TXT and MD wherever documents are uploaded.
+  - **How rows are read:** each row of a visible sheet becomes one statement of the form
+    "Header: value; Header: value". Its section is "Sheet, row N", so it points back to its row.
+    The first non-empty row is the header.
+  - **Safety:**
+    - Opened read-only with cached values only, so formulas are never evaluated or copied.
+    - Hidden sheets are skipped.
+    - Refused: macro-enabled workbooks, workbooks linked to other files, and anything over 100 MB
+      unpacked (zip bombs).
+    - Limits: 20 sheets, 2,000 rows, 30 columns.
+    - `openpyxl` uses `defusedxml` for safe XML parsing.
+- **Project-level "Current system" section** (project page): policies, process guides and system
+  specs that describe how things work today.
+  - **Upload and review:** anyone with `requirement.edit` in the project. They accept or reject
+    statements one by one, or **Select all pending**.
+  - **Accepting** marks a statement as knowledge. It creates **no** requirement item.
+  - **Delete:** `project.manage` only. The file and statements are removed, and the deletion is
+    audited (`document.deleted`). Requirement documents cannot be deleted: they are evidence of
+    what a requirement used.
+  - **Duplicates:** the same file can be added once per project.
+  - **API:** `POST/GET /projects/{id}/documents`, `DELETE /documents/{id}`. Statement review
+    reuses `/documents/{id}/statements/accept|reject`.
+- **Migration `0028`:** `documents.requirement_id` and `statements.requirement_id` become
+  nullable, plus a partial unique index on (project_id, sha256) for project documents.
+- **Next steps:** a new version of a document with stale detection, then a local folder, GitHub
+  and Confluence as sources.
 
 ## Fixes made during the browser check
 1. **Run stayed "queued".** The background task can start before the request session's

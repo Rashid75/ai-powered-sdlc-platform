@@ -51,7 +51,7 @@ describe('Project members', () => {
     });
     const save = vi.spyOn(endpoints, 'saveMember').mockResolvedValue(MEMBERS);
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1?tab=members');
 
     const table = await screen.findByRole('table', { name: 'Members' });
     expect(within(table).getByText('Omar Owner')).toBeInTheDocument();
@@ -77,18 +77,18 @@ describe('Project members', () => {
     ]);
     const save = vi.spyOn(endpoints, 'saveMember').mockResolvedValue(MEMBERS);
     const user = userEvent.setup();
-    renderApp('/projects/p1');
+    renderApp('/projects/p1?tab=members');
     const row = (await screen.findByText('Dana Developer')).closest('tr');
     if (!row) throw new Error('row missing');
     await user.click(within(row).getByRole('button', { name: 'Edit roles' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Qa engineer' }));
+    await user.click(screen.getByRole('checkbox', { name: 'QA engineer' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(save).toHaveBeenCalledWith('p1', 'u-dev', ['qa_engineer', 'developer']);
   });
 
   it('shows members read-only without project.manage', async () => {
     signIn(['project.view']);
-    renderApp('/projects/p1');
+    renderApp('/projects/p1?tab=members');
     expect(await screen.findByRole('table', { name: 'Members' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '+ Add member' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();

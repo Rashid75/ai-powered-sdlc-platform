@@ -101,7 +101,7 @@ function Workspace() {
         const next = stage ? STAGES[STAGES.indexOf(stage) + 1] : undefined;
         return (
           <Stack spacing={3}>
-            <RequirementHeader req={req} onOpen={open} />
+            <RequirementHeader req={req} onOpen={open} canDelete={can('project.manage')} />
             <Lifecycle req={req} viewing={stage} locked={locked} why={why}
               onPick={(s) => open(STAGE_VIEW[s] ?? 'intake')} />
             {req.status === 'rejected' && <RejectedBanner reqId={req.id} />}

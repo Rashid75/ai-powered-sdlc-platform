@@ -179,3 +179,10 @@ export async function analyseAndWait(reqId: string): Promise<void> {
     // Shown on the analysis screen.
   }
 }
+
+/** Why a requirement cannot be deleted, or null when it can. Mirrors the server rule. */
+export function deleteBlocker(req: Pick<Requirement, 'status' | 'is_locked'>): string | null {
+  if (req.status === 'approved' || req.is_locked) return 'An approved baseline is changed through a change request, not deleted.';
+  if (req.status === 'in_review') return 'It is awaiting review or sign-off; request changes first.';
+  return null;
+}

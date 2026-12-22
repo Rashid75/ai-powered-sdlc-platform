@@ -100,6 +100,12 @@ class TemplateIn(BaseModel):
         return value
 
 
+class TemplateVersionIn(TemplateIn):
+    """A new version says why it changed; the reason is kept in the audit trail."""
+
+    change_note: str = Field(min_length=10, max_length=500)
+
+
 class TemplateCreate(TemplateIn):
     code: Code
 

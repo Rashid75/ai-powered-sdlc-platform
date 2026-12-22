@@ -4,7 +4,7 @@ from fastapi import APIRouter, status
 
 from app.modules.identity.contracts import CurrentActor
 from app.modules.policies import repository, service
-from app.modules.policies.schemas import TemplateCreate, TemplateIn, TemplateOut
+from app.modules.policies.schemas import TemplateCreate, TemplateOut, TemplateVersionIn
 from app.shared.db.session import DbSession
 
 router = APIRouter(prefix="/templates", tags=["templates"])
@@ -34,8 +34,10 @@ def list_versions(template_id: UUID, actor: CurrentActor, session: DbSession) ->
 
 @router.post("/{template_id}/versions", status_code=status.HTTP_201_CREATED)
 def publish_version(
-    template_id: UUID, data: TemplateIn, actor: CurrentActor, session: DbSession
+    template_id: UUID, data: TemplateVersionIn, actor: CurrentActor, session: DbSession
 ) -> TemplateOut:
+    """Template managers only. The previous version is retired; requirements already started
+    keep the version they began with."""
     return TemplateOut.model_validate(service.new_version(session, actor, template_id, data))
 
 

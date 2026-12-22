@@ -16,7 +16,22 @@ from app.modules.requirements.models import (
 
 
 def get(session: Session, requirement_id: UUID) -> Requirement | None:
-    return session.get(Requirement, requirement_id)
+    """A live requirement; a deleted one counts as missing everywhere."""
+    req = session.get(Requirement, requirement_id)
+    return None if req is None or req.deleted_at is not None else req
+
+
+def get_deleted(session: Session, requirement_id: UUID) -> Requirement | None:
+    req = session.get(Requirement, requirement_id)
+    return req if req is not None and req.deleted_at is not None else None
+
+
+def list_deleted(session: Session, project_id: UUID) -> Sequence[Requirement]:
+    return session.scalars(
+        select(Requirement)
+        .where(Requirement.project_id == project_id, Requirement.deleted_at.is_not(None))
+        .order_by(Requirement.deleted_at.desc())
+    ).all()
 
 
 def list_for_project(
@@ -31,7 +46,9 @@ def list_for_project(
     limit: int,
     offset: int,
 ) -> tuple[Sequence[Requirement], int, dict[str, int]]:
-    base = select(Requirement).where(Requirement.project_id == project_id)
+    base = select(Requirement).where(
+        Requirement.project_id == project_id, Requirement.deleted_at.is_(None)
+    )
     if stage:
         base = base.where(Requirement.stage == stage)
     if requirement_type:

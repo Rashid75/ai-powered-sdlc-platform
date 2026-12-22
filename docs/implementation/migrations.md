@@ -30,6 +30,8 @@ run and `test_models_match_migrations` fails on any model/migration drift.
 | `0022_question_confirmer` | `stakeholders` | questions.confirmer_id (the reviewer who raised a question confirms its final answer) | [8](stage-8-business-requirement-screens.md) |
 | `0026_project_delete` | `projects` | status 'deleted' plus deleted_at, deleted_by, delete_reason (soft delete; downgrade turns deleted projects into archived) | [8](stage-8-business-requirement-screens.md) |
 | `0027_existing_system_findings` | `requirements` | finding kinds conflict, duplicate, impact, reuse, dependency, decision; `findings.citations` JSONB (downgrade deletes findings of the new kinds) | [4-5](stage-4-5-ai-and-agents.md) |
+| `0028_project_documents` | `documents` | requirement_id nullable on documents and statements (project-level "Current system" documents); partial unique index (project_id, sha256) where requirement_id is null (downgrade deletes project documents) | [4-5](stage-4-5-ai-and-agents.md) |
+| `0029_requirement_delete` | `requirements` | soft delete: deleted_at, deleted_by, delete_reason on requirements (downgrade brings deleted requirements back) | [8](stage-8-business-requirement-screens.md) |
 
 Apply: `uv run alembic upgrade head` (dev DB) — the test DB is migrated by the test fixture.
 New module: `uv run python scripts/new_module_migration.py <NNNN> <slug> <schema>`.

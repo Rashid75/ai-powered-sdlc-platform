@@ -70,9 +70,42 @@ def upload(
     filename: str,
     data: bytes,
 ) -> Document:
+    """Attach a source document to one requirement; accepted statements become its draft items."""
     req = requirements.get_requirement(session, actor, requirement_id)
     identity.require(session, actor, Permission.REQUIREMENT_EDIT, req.project_id)
     requirements.ensure_editable(session, req.id)
+    return _store(session, settings, actor, req.project_id, req.id, filename, data, label=req.key)
+
+
+def upload_to_project(
+    session: Session,
+    settings: Settings,
+    actor: Actor,
+    project_id: UUID,
+    filename: str,
+    data: bytes,
+) -> Document:
+    """Add project-level documentation of the current system (policies, process guides, system
+    specs). Its accepted statements are knowledge the Requirement Analyst checks against; they are
+    never turned into items of a requirement."""
+    project = projects.ensure_active(session, actor, project_id)
+    identity.require(session, actor, Permission.REQUIREMENT_EDIT, project.id)
+    return _store(
+        session, settings, actor, project.id, None, filename, data, label="Current system"
+    )
+
+
+def _store(
+    session: Session,
+    settings: Settings,
+    actor: Actor,
+    project_id: UUID,
+    requirement_id: UUID | None,
+    filename: str,
+    data: bytes,
+    *,
+    label: str,
+) -> Document:
     if not data:
         raise ValidationFailedError("The file is empty")
     if len(data) > settings.upload_max_bytes:
@@ -82,16 +115,23 @@ def upload(
     name = SAFE_NAME.sub("_", filename.replace("\\", "/").split("/")[-1])[:200] or "document"
     content_type = extract.sniff(data, name)
     digest = hashlib.sha256(data).hexdigest()
-    same = session.scalar(
-        select(Document).where(Document.requirement_id == req.id, Document.sha256 == digest)
+    same_place = (
+        Document.requirement_id == requirement_id
+        if requirement_id
+        else (Document.project_id == project_id) & Document.requirement_id.is_(None)
     )
+    same = session.scalar(select(Document).where(same_place, Document.sha256 == digest))
     if same is not None:
         if same.status == "failed":  # sending the file again is asking for another try
             return retry(session, settings, actor, same.id)
-        raise ConflictError("This document is already attached to the requirement")
+        raise ConflictError(
+            "This document is already attached to the requirement"
+            if requirement_id
+            else "This document is already in the project's current-system documentation"
+        )
     doc = Document(
-        project_id=req.project_id,
-        requirement_id=req.id,
+        project_id=project_id,
+        requirement_id=requirement_id,
         filename=name,
         content_type=content_type,
         size_bytes=len(data),
@@ -109,19 +149,55 @@ def upload(
         action="document.uploaded",
         entity_type="document",
         entity_id=doc.id,
-        project_id=req.project_id,
-        summary=f"{req.key}: uploaded {name}",
-        metadata={"sha256": digest, "size": len(data), "content_type": content_type},
+        project_id=project_id,
+        summary=f"{label}: uploaded {name}",
+        metadata={
+            "sha256": digest,
+            "size": len(data),
+            "content_type": content_type,
+            "scope": "requirement" if requirement_id else "project",
+        },
     )
     _extract(session, settings, actor, doc, data)
     return doc
 
 
+def _require_open(session: Session, actor: Actor, doc: Document) -> None:
+    """Changing a document needs edit rights in its project, and an editable requirement (or an
+    active project for project-level documentation)."""
+    identity.require(session, actor, Permission.REQUIREMENT_EDIT, doc.project_id)
+    if doc.requirement_id:
+        requirements.ensure_editable(session, doc.requirement_id)
+    else:
+        projects.ensure_active(session, actor, doc.project_id)
+
+
+def delete_project_document(session: Session, actor: Actor, document_id: UUID) -> None:
+    """Remove project-level documentation (its file and statements go with it, so the analyst no
+    longer uses it). Requirement documents are kept as evidence of what the requirement used."""
+    doc = _visible_doc(session, actor, document_id)
+    if doc.requirement_id is not None:
+        raise BusinessRuleError("Only current-system documentation can be deleted")
+    identity.require(session, actor, Permission.PROJECT_MANAGE, doc.project_id)
+    projects.ensure_active(session, actor, doc.project_id)
+    record_event(
+        session,
+        actor,
+        action="document.deleted",
+        entity_type="document",
+        entity_id=doc.id,
+        project_id=doc.project_id,
+        summary=f"Current system: deleted {doc.filename}",
+        metadata={"sha256": doc.sha256, "filename": doc.filename},
+    )
+    session.delete(doc)
+    session.flush()
+
+
 def retry(session: Session, settings: Settings, actor: Actor, document_id: UUID) -> Document:
     """Read a stored file again after its first reading failed (e.g. the AI was unreachable)."""
     doc = _visible_doc(session, actor, document_id)
-    identity.require(session, actor, Permission.REQUIREMENT_EDIT, doc.project_id)
-    requirements.ensure_editable(session, doc.requirement_id)
+    _require_open(session, actor, doc)
     if doc.status != "failed":
         raise BusinessRuleError("Only a document that could not be read can be read again")
     blob = session.get(DocumentBlob, doc.id)
@@ -245,13 +321,15 @@ def accept(
     overrides: dict[UUID, str],
 ) -> int:
     doc = _visible_doc(session, actor, document_id)
-    identity.require(session, actor, Permission.REQUIREMENT_EDIT, doc.project_id)
+    _require_open(session, actor, doc)
     rows = [session.get(Statement, sid) for sid in statement_ids]
     pending = [s for s in rows if s is not None and s.document_id == doc.id]
     if len(pending) != len(statement_ids):
         raise NotFoundError("Statement not found")
     if any(s.status != "pending" for s in pending):
         raise BusinessRuleError("Only pending statements can be accepted")
+    if doc.requirement_id is None:
+        return _accept_as_knowledge(session, actor, doc, pending, overrides)
     items = []
     for s in pending:
         kind, body = _body_for(overrides.get(s.id, s.suggested_type), s.text)
@@ -291,6 +369,32 @@ def accept(
     return len(created)
 
 
+def _accept_as_knowledge(
+    session: Session,
+    actor: Actor,
+    doc: Document,
+    pending: Sequence[Statement],
+    overrides: dict[UUID, str],
+) -> int:
+    """Current-system documentation: an accepted statement becomes knowledge the analyst may cite.
+    No item is created: it describes today's system, not this requirement."""
+    for s in pending:
+        s.suggested_type = overrides.get(s.id, s.suggested_type)
+        s.status, s.updated_by = "accepted", actor.id
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="document.statements_accepted",
+        entity_type="document",
+        entity_id=doc.id,
+        project_id=doc.project_id,
+        summary=f"Current system: {len(pending)} statements of {doc.filename} accepted",
+        metadata={"seqs": [s.seq for s in pending], "scope": "project"},
+    )
+    return len(pending)
+
+
 def reject(
     session: Session,
     actor: Actor,
@@ -299,7 +403,7 @@ def reject(
     reason: str | None,
 ) -> int:
     doc = _visible_doc(session, actor, document_id)
-    identity.require(session, actor, Permission.REQUIREMENT_EDIT, doc.project_id)
+    _require_open(session, actor, doc)
     n = 0
     for sid in statement_ids:
         s = session.get(Statement, sid)

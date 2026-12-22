@@ -100,10 +100,12 @@ class Citation(BaseModel):
     an accepted statement of its documentation."""
 
     ref: str
-    requirement_id: UUID
-    requirement_key: str
+    requirement_id: UUID | None = None
+    requirement_key: str | None = None
     title: str
+    # approved, in_progress, or documentation (project-level "Current system" documents)
     status: str
+    document_id: UUID | None = None
 
 
 class AnalysisFinding(BaseModel):

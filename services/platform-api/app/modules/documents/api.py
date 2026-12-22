@@ -12,6 +12,7 @@ from app.modules.documents import service
 from app.modules.documents.models import Document, DocumentBlob, Statement
 from app.modules.documents.schemas import AcceptIn, DocumentOut, RejectIn, StatementOut
 from app.modules.identity.contracts import CurrentActor
+from app.modules.projects import contracts as projects
 from app.modules.requirements import contracts as requirements
 from app.shared.db.session import DbSession
 
@@ -31,6 +32,7 @@ def _out(session: DbSession, docs: list[Document]) -> list[DocumentOut]:
     for d in docs:
         o = DocumentOut.model_validate(d)
         o.pending, o.accepted = counts.get((d.id, "pending"), 0), counts.get((d.id, "accepted"), 0)
+        o.rejected = counts.get((d.id, "rejected"), 0)
         out.append(o)
     return out
 
@@ -67,6 +69,48 @@ def list_documents(
         )
     )
     return _out(session, docs)
+
+
+@router.post("/projects/{project_id}/documents", status_code=status.HTTP_201_CREATED)
+async def upload_project_document(
+    project_id: UUID,
+    file: UploadFile,
+    actor: CurrentActor,
+    session: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> DocumentOut:
+    """Add current-system documentation to the project (not to one requirement)."""
+    data = await file.read(settings.upload_max_bytes + 1)
+    if len(data) > settings.upload_max_bytes:
+        raise ValidationFailedError(
+            f"Files are limited to {settings.upload_max_bytes // (1024 * 1024)} MB"
+        )
+    doc = service.upload_to_project(
+        session, settings, actor, project_id, file.filename or "document", data
+    )
+    return _out(session, [doc])[0]
+
+
+@router.get("/projects/{project_id}/documents")
+def list_project_documents(
+    project_id: UUID, actor: CurrentActor, session: DbSession
+) -> list[DocumentOut]:
+    """The project's current-system documentation, newest first."""
+    projects.get_visible_project(session, actor, project_id)
+    docs = list(
+        session.scalars(
+            select(Document)
+            .where(Document.project_id == project_id, Document.requirement_id.is_(None))
+            .order_by(Document.created_at.desc())
+        )
+    )
+    return _out(session, docs)
+
+
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_document(document_id: UUID, actor: CurrentActor, session: DbSession) -> Response:
+    service.delete_project_document(session, actor, document_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/documents/{document_id}/retry")

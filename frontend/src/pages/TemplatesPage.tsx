@@ -1,6 +1,8 @@
 import BlockOutlined from '@mui/icons-material/BlockOutlined';
 import CheckCircleOutlined from '@mui/icons-material/CheckCircleOutlined';
+import EditOutlined from '@mui/icons-material/EditOutlined';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import Chip from '@mui/material/Chip';
 import Grid from '@mui/material/Grid';
@@ -18,10 +20,12 @@ import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { RequireUser } from '../features/session/RequireUser';
+import { useSession } from '../features/session/useSession';
+import { PeopleEditor } from '../features/templates/PeopleEditor';
 import { endpoints } from '../shared/api/endpoints';
 import type { Template } from '../shared/api/types';
 import { useApi } from '../shared/api/useApi';
@@ -72,14 +76,17 @@ function Summary({ t }: { t: Template }) {
   );
 }
 
-function People({ t }: { t: Template }) {
+function People({ t, canEdit, onSaved }: { t: Template; canEdit: boolean; onSaved: () => void }) {
+  const [editing, setEditing] = useState(false);
   const roles = [...new Set([...t.mandatory_stakeholder_roles, ...t.approval_roles])];
   const mark = (yes: boolean, label: string) => (yes
     ? <CheckCircleOutlined titleAccess={label} fontSize="small" color="success" sx={{ display: 'block', mx: 'auto' }} />
     : <Box component="span" sx={muted}>–</Box>);
   return (
     <Card sx={{ height: '100%' }}>
-      <PanelHeader title="Who is involved" />
+      <PanelHeader title="Who is involved" action={canEdit && (
+        <Button size="small" startIcon={<EditOutlined />} onClick={() => setEditing(true)}>Change</Button>
+      )} />
       <Table size="small" aria-label="Who is involved">
         <TableHead>
           <TableRow>
@@ -99,6 +106,10 @@ function People({ t }: { t: Template }) {
         </TableBody>
       </Table>
       <Typography variant="body2" sx={{ ...muted, px: 2.5, py: 1.5 }}>Sign-off needs multi-factor authentication.</Typography>
+      {canEdit && (
+        <PeopleEditor key={t.id} template={t} open={editing} onClose={() => setEditing(false)}
+          onSaved={() => { setEditing(false); onSaved(); }} />
+      )}
     </Card>
   );
 }
@@ -169,7 +180,8 @@ function Questions({ t }: { t: Template }) {
   );
 }
 
-function TemplatesView({ list }: { list: Template[] }) {
+function TemplatesView({ list, onChanged }: { list: Template[]; onChanged: () => void }) {
+  const { can } = useSession();
   const [params, setParams] = useSearchParams();
   const wide = useMediaQuery(useTheme().breakpoints.up('md'));
   const current = list.find((t) => t.code === params.get('template')) ?? list[0];
@@ -204,7 +216,7 @@ function TemplatesView({ list }: { list: Template[] }) {
         <Stack spacing={3}>
           <Summary t={current} />
           <Grid container spacing={3}>
-            <Grid size={{ xs: 12, lg: 6 }}><People t={current} /></Grid>
+            <Grid size={{ xs: 12, lg: 6 }}><People t={current} canEdit={can('template.manage')} onSaved={onChanged} /></Grid>
             <Grid size={{ xs: 12, lg: 6 }}><AiAuthority t={current} /></Grid>
           </Grid>
           <Sections t={current} />
@@ -216,8 +228,9 @@ function TemplatesView({ list }: { list: Template[] }) {
 }
 
 function Templates() {
-  const templates = useApi(endpoints.templates, 'templates');
-  return <Loadable state={templates}>{(list) => <TemplatesView list={list} />}</Loadable>;
+  const [tick, setTick] = useState(0);
+  const templates = useApi(endpoints.templates, `templates|${tick}`);
+  return <Loadable state={templates}>{(list) => <TemplatesView list={list} onChanged={() => setTick((n) => n + 1)} />}</Loadable>;
 }
 
 export function TemplatesPage() {

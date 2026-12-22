@@ -8,7 +8,7 @@ from app.modules.identity import contracts as identity
 from app.modules.identity.contracts import Permission
 from app.modules.policies import repository
 from app.modules.policies.models import Template
-from app.modules.policies.schemas import TemplateCreate, TemplateIn
+from app.modules.policies.schemas import TemplateCreate, TemplateIn, TemplateVersionIn
 from app.shared.actor import Actor
 
 
@@ -57,7 +57,9 @@ def create(session: Session, actor: Actor, data: TemplateCreate) -> Template:
     return template
 
 
-def new_version(session: Session, actor: Actor, template_id: UUID, data: TemplateIn) -> Template:
+def new_version(
+    session: Session, actor: Actor, template_id: UUID, data: TemplateVersionIn
+) -> Template:
     """Publish a new version; the previous active version is deactivated. Existing requirements
     keep their version (no silent policy change for work already in flight)."""
     identity.require(session, actor, Permission.TEMPLATE_MANAGE)
@@ -83,6 +85,10 @@ def new_version(session: Session, actor: Actor, template_id: UUID, data: Templat
         entity_id=template.id,
         summary=f"Published {template.name} v{template.version}",
         changes={
+            "mandatory_stakeholder_roles": {
+                "from": previous.mandatory_stakeholder_roles,
+                "to": template.mandatory_stakeholder_roles,
+            },
             "approval_roles": {"from": previous.approval_roles, "to": template.approval_roles},
             "min_quality_score": {
                 "from": previous.min_quality_score,
@@ -90,6 +96,7 @@ def new_version(session: Session, actor: Actor, template_id: UUID, data: Templat
             },
             "ai_authority": {"from": previous.ai_authority, "to": template.ai_authority},
         },
+        metadata={"change_note": data.change_note.strip(), "previous_version": previous.version},
     )
     return template
 

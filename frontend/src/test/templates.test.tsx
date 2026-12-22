@@ -62,4 +62,34 @@ describe('Templates & policies', () => {
     expect(await screen.findByRole('heading', { level: 2, name: 'Bug fix' })).toBeInTheDocument();
     expect(router.state.location.search).toBe('?template=bug_fix');
   });
+
+  it('lets template managers change who is involved, as a new version with a reason', async () => {
+    vi.mocked(endpoints.me).mockResolvedValue({
+      user: { id: 'u9', email: 'admin@example.test', display_name: 'Ada Admin', job_title: null, global_roles: ['administrator'] },
+      permissions: ['template.manage'], memberships: [], mfa_verified: false, auth_method: 'dev',
+    });
+    const publish = vi.spyOn(endpoints, 'publishTemplateVersion').mockResolvedValue({} as Template);
+    const user = userEvent.setup();
+    renderApp('/templates');
+
+    await user.click(await screen.findByRole('button', { name: 'Change' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Who is involved in Bug fix' });
+    const publishButton = within(dialog).getByRole('button', { name: 'Publish version 3' });
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Compliance officer signs off' }));
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Security signs off' }));
+    expect(within(dialog).getByText('Security will no longer sign off. For regulated changes, agree this with compliance first and record that in the reason.')).toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('Reason for the change'), 'Compliance now owns card sign-off');
+    await user.click(publishButton);
+    expect(publish).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'bug_fix' }),
+      { mandatory_stakeholder_roles: ['product_owner', 'security'], approval_roles: ['compliance_officer'] },
+      'Compliance now owns card sign-off',
+    );
+  });
+
+  it('hides Change from people who cannot manage templates', async () => {
+    renderApp('/templates');
+    await screen.findByRole('heading', { level: 2, name: 'Bug fix' });
+    expect(screen.queryByRole('button', { name: 'Change' })).not.toBeInTheDocument();
+  });
 });

@@ -17,6 +17,9 @@ vi.mock('../shared/api/endpoints', async (importOriginal) => {
       me: vi.fn(() => Promise.reject(new Error('not signed in'))),
       // Least privilege by default: tests grant the permissions they need.
       projectPermissions: vi.fn(() => Promise.resolve([])),
+      // Project pages show the current-system documents; none unless a test says otherwise.
+      projectDocuments: vi.fn(() => Promise.resolve([])),
+      deletedRequirements: vi.fn(() => Promise.resolve([])),
     },
   };
 });

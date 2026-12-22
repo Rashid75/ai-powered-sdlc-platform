@@ -251,6 +251,7 @@ def _ground(ctx: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
                             "requirement_key": p["requirement_key"],
                             "title": p.get("source") or p["requirement_title"],
                             "status": p["status"],
+                            "document_id": p.get("document_id"),
                         }
                     )
             if not cites:

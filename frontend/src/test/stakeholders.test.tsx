@@ -87,7 +87,7 @@ describe('Stakeholders screen (mock 07)', () => {
     expect(screen.getByText('3 stakeholders will receive 5 questions')).toBeInTheDocument();
     // Mandatory people cannot be unticked; optional ones can.
     expect(screen.getByRole('checkbox', { name: /Include Security/ })).toBeDisabled();
-    await user.click(screen.getByRole('checkbox', { name: /Include Qa engineer/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Include QA engineer/ }));
     expect(screen.getByText('2 stakeholders will receive 5 questions')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Send questions' }));
@@ -102,7 +102,7 @@ describe('Stakeholders screen (mock 07)', () => {
     await user.click(await screen.findByRole('button', { name: '+ Add stakeholder' }));
     await user.click(screen.getByRole('combobox', { name: 'Role in this phase' }));
     const options = (await screen.findAllByRole('option')).map((o) => o.textContent);
-    expect(options).toEqual(['Product owner', 'Business analyst', 'Compliance officer', 'Security', 'Solution architect', 'Qa engineer']);
+    expect(options).toEqual(['Product owner', 'Business analyst', 'Compliance officer', 'Security', 'Solution architect', 'QA engineer']);
   });
 
   it('lists who holds the chosen role, and says where to add one when nobody does', async () => {
@@ -116,7 +116,7 @@ describe('Stakeholders screen (mock 07)', () => {
     const listbox = await screen.findByRole('listbox');
     expect(within(listbox).getAllByRole('option').map((o) => o.textContent)).toEqual([
       'Security in this project', 'Sam Secure',
-      'Others in the project', 'Bilal Analyst · Business analyst', 'Quinn Tester · Qa engineer',
+      'Others in the project', 'Bilal Analyst · Business analyst', 'Quinn Tester · QA engineer',
     ]);
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('combobox', { name: 'Role in this phase' }));
@@ -260,7 +260,7 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     await user.click(await screen.findByRole('button', { name: 'Review first' }));
     const dialog = await screen.findByRole('dialog', { name: 'Review drafts before sending' });
     // A draft with no person shows who its role routes it to.
-    expect(await within(dialog).findByText('Picked by role: Qa engineer')).toBeInTheDocument();
+    expect(await within(dialog).findByText('Picked by role: QA engineer')).toBeInTheDocument();
     expect(within(dialog).getByRole('combobox', { name: 'Person for Q-02' })).toHaveTextContent('Quinn Tester');
     expect(within(dialog).getByRole('combobox', { name: 'Person for Q-03' })).toHaveTextContent('Sam Secure');
     await user.click(within(dialog).getByRole('checkbox', { name: 'Send Q-03' }));

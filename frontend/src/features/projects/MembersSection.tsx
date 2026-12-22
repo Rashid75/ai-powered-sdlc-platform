@@ -1,3 +1,4 @@
+import SearchOutlined from '@mui/icons-material/SearchOutlined';
 import Alert from '@mui/material/Alert';
 import Autocomplete from '@mui/material/Autocomplete';
 import Avatar from '@mui/material/Avatar';
@@ -12,12 +13,14 @@ import DialogTitle from '@mui/material/DialogTitle';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import FormGroup from '@mui/material/FormGroup';
 import FormLabel from '@mui/material/FormLabel';
+import InputAdornment from '@mui/material/InputAdornment';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
+import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
@@ -105,20 +108,41 @@ const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((w) => w.ch
 
 /** Who belongs to a project and in which roles. Managing it needs project.manage (project
  * manager, product owner or administrator); the API enforces this and audits every change. */
+const PAGE_SIZES = [10, 25, 50];
+
 export function MembersSection({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const [tick, setTick] = useState(0);
   const members = useApi(() => endpoints.members(projectId), `${projectId}|${tick}`);
   const [editing, setEditing] = useState<Member | 'new' | null>(null);
   const action = useAction();
   const refresh = () => setTick((t) => t + 1);
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(10);
   return (
     <Card>
       <PanelHeader title="Members" count={members.data ? String(members.data.length) : undefined}
-        action={canManage && <Button size="small" variant="outlined" onClick={() => setEditing('new')}>+ Add member</Button>} />
+        action={
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', my: 1 }}>
+            <TextField size="small" placeholder="Search name, email or role" value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(0); }} sx={{ width: { xs: 170, sm: 240 } }}
+              slotProps={{
+                htmlInput: { 'aria-label': 'Search members' },
+                input: { startAdornment: <InputAdornment position="start"><SearchOutlined fontSize="small" /></InputAdornment> },
+              }} />
+            {canManage && <Button size="small" variant="contained" sx={{ whiteSpace: 'nowrap' }} onClick={() => setEditing('new')}>+ Add member</Button>}
+          </Stack>
+        } />
       <Loadable state={members}>
         {(list) => {
           const held = new Set(list.flatMap((m) => m.project_roles));
           const missing = PHASE_ROLES.filter((r) => !held.has(r));
+          const term = search.trim().toLowerCase();
+          const found = term
+            ? list.filter((m) => [m.display_name, m.email, m.job_title ?? '', ...m.project_roles.map(humanize)]
+              .some((v) => v.toLowerCase().includes(term)))
+            : list;
+          const visible = found.slice(page * pageSize, page * pageSize + pageSize);
           return (
             <>
               {missing.length > 0 && (
@@ -131,15 +155,24 @@ export function MembersSection({ projectId, canManage }: { projectId: string; ca
                 <Table size="small" aria-label="Members">
                   <TableHead>
                     <TableRow>
-                      <TableCell sx={{ pl: 2.5 }}>Person</TableCell>
+                      <TableCell sx={{ pl: 2.5, width: 48 }}>#</TableCell>
+                      <TableCell>Person</TableCell>
                       <TableCell>Project roles</TableCell>
                       {canManage && <TableCell align="right" sx={{ pr: 2.5 }}>Actions</TableCell>}
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {list.map((m) => (
+                    {visible.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={canManage ? 4 : 3} sx={{ py: 4, textAlign: 'center', color: 'text.secondary' }}>
+                          No members match "{search.trim()}".
+                        </TableCell>
+                      </TableRow>
+                    )}
+                    {visible.map((m, i) => (
                       <TableRow key={m.user_id}>
-                        <TableCell sx={{ pl: 2.5 }}>
+                        <TableCell sx={{ pl: 2.5, color: 'text.secondary' }}>{page * pageSize + i + 1}</TableCell>
+                        <TableCell>
                           <Stack direction="row" sx={{ alignItems: 'center', gap: 1.5 }}>
                             <Avatar aria-hidden sx={{ width: 32, height: 32, fontSize: 13, fontWeight: 600, bgcolor: 'primary.light', color: 'primary.dark' }}>
                               {initials(m.display_name)}
@@ -169,6 +202,13 @@ export function MembersSection({ projectId, canManage }: { projectId: string; ca
                   </TableBody>
                 </Table>
               </TableContainer>
+              {found.length > 10 && (
+                <TablePagination component="div" count={found.length} page={page} rowsPerPage={pageSize}
+                  rowsPerPageOptions={PAGE_SIZES} labelRowsPerPage="Per page"
+                  onPageChange={(_, p) => setPage(p)}
+                  onRowsPerPageChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}
+                  sx={{ borderTop: 1, borderColor: 'divider' }} />
+              )}
               <ActionError error={action.error} />
               {editing && (
                 <RolesDialog projectId={projectId} member={editing === 'new' ? undefined : editing}

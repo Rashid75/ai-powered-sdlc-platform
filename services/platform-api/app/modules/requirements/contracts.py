@@ -108,14 +108,18 @@ def load_requirement(session: Session, requirement_id: UUID) -> RequirementSumma
 def requirements_by_ids(session: Session, ids: Sequence[UUID]) -> dict[UUID, RequirementSummary]:
     if not ids:
         return {}
-    rows = session.scalars(select(Requirement).where(Requirement.id.in_(list(set(ids))))).all()
+    rows = session.scalars(
+        select(Requirement).where(
+            Requirement.id.in_(list(set(ids))), Requirement.deleted_at.is_(None)
+        )
+    ).all()
     return {r.id: _req(r) for r in rows}
 
 
 def requirements_for_projects(
     session: Session, project_ids: Sequence[UUID] | None
 ) -> list[RequirementSummary]:
-    stmt = select(Requirement)
+    stmt = select(Requirement).where(Requirement.deleted_at.is_(None))
     if project_ids is not None:
         stmt = stmt.where(Requirement.project_id.in_(list(project_ids)))
     return [
@@ -224,7 +228,9 @@ def similar_requirements(
     scored = []
     for other in session.scalars(
         select(Requirement).where(
-            Requirement.project_id == req.project_id, Requirement.id != req.id
+            Requirement.project_id == req.project_id,
+            Requirement.id != req.id,
+            Requirement.deleted_at.is_(None),
         )
     ):
         overlap = len(mine & words(f"{other.title} {other.description}"))
@@ -258,7 +264,8 @@ def project_knowledge(
     constraints, NFRs and user stories), ranked by words in common with this requirement.
 
     `documents` are accepted statements from the project's uploaded documentation; those attached to
-    another requirement are ranked with it. Approved requirements describe the current system; the
+    another requirement are ranked with it, and project-level ("Current system") documentation is
+    ranked as describing the current system. Approved requirements describe the current system; the
     others are still in progress. Rejected requirements and rejected items are left out.
     Deterministic, read-only, no model call: only the top `limit` passages are returned, never the
     whole project."""
@@ -276,6 +283,7 @@ def project_knowledge(
             Requirement.project_id == req.project_id,
             Requirement.id != req.id,
             Requirement.status != "rejected",
+            Requirement.deleted_at.is_(None),
         )
         .order_by(Requirement.number)
     ).all()
@@ -289,9 +297,13 @@ def project_knowledge(
             )
         ):
             items.setdefault(item.requirement_id, []).append(item)
-    docs: dict[UUID, list[dict[str, Any]]] = {}
+    # Only documents of requirements still in the project (not this one, rejected or deleted)
+    # and the project's own documentation count.
+    usable = {o.id for o in others} | {None}
+    docs: dict[UUID | None, list[dict[str, Any]]] = {}
     for d in documents:
-        docs.setdefault(d["requirement_id"], []).append(d)
+        if d["requirement_id"] in usable:
+            docs.setdefault(d["requirement_id"], []).append(d)
     scored: list[tuple[int, int, dict[str, Any]]] = []
     for other in others:
         base = {
@@ -330,12 +342,28 @@ def project_knowledge(
             if overlap >= 2:
                 # Approved behaviour is what the system does today: rank it first on a tie.
                 scored.append((overlap, base["status"] == "approved", {**p, "relevance": overlap}))
+    # Project-level documentation describes the current system, whatever requirement asks.
+    for d in docs.get(None, []):
+        where = f" (p. {d['page']})" if d.get("page") else ""
+        section = f"{d['section']}: " if d.get("section") else ""
+        doc_passage: dict[str, Any] = {
+            "requirement_id": None,
+            "requirement_key": None,
+            "requirement_title": d["filename"],
+            "status": "documentation",
+            "document_id": str(d["document_id"]),
+            "ref": f"DOC/{d['filename']}#{d['seq']}",
+            "kind": "document",
+            "source": f"{d['filename']}{where}",
+            "text": f"{section}{d['text']}"[:800],
+        }
+        overlap = len(mine & _words(doc_passage["text"]))
+        if overlap >= 2:
+            scored.append((overlap, True, {**doc_passage, "relevance": overlap}))
     scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
     return {
         "requirements_checked": len(others),
-        "documents_checked": len(
-            {d["document_id"] for d in documents if d["requirement_id"] != req.id}
-        ),
+        "documents_checked": len({d["document_id"] for ds in docs.values() for d in ds}),
         "passages": [p for _, _, p in scored[:limit]],
     }
 

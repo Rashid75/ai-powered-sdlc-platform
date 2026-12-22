@@ -59,7 +59,7 @@ AGENTS: dict[str, AgentDefinition] = {
             "checks the requirement against the project's other requirements (conflicts, "
             "duplicates, impact, reuse, dependencies) and drafts clarification questions.",
             task="requirement_analysis",
-            prompt_version="analyst-v4",
+            prompt_version="analyst-v5",
             context_tools=(
                 "read_requirement",
                 "read_template",
@@ -88,7 +88,9 @@ AGENTS: dict[str, AgentDefinition] = {
             "Then check it against the existing project in read_project_knowledge: the project's "
             "name and description give the context, and each passage comes from another "
             "requirement of the same project. Approved passages describe how the system works "
-            "today; in_progress ones are still being specified. Report:\n"
+            "today; in_progress ones are still being specified; documentation passages come "
+            "from the project's current-system documents and also describe how it works today. "
+            "Report:\n"
             "- conflict: it contradicts a passage (a different limit, rule, owner or behaviour "
             "for the same thing).\n"
             "- duplicate: another requirement already asks for substantially the same thing.\n"
