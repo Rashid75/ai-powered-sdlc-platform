@@ -1,0 +1,106 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Demo script: company card controls</title><style>
+@page{size:A4;margin:11mm 15mm 13mm;@bottom-right{content:counter(page) " / " counter(pages);font:8pt "Segoe UI";color:#667}}
+*{box-sizing:border-box}body{font:9.2pt/1.34 "Segoe UI",Arial,sans-serif;color:#16202e;margin:0;-webkit-print-color-adjust:exact}
+h1{font-size:21pt;line-height:1.15;margin:0 0 4pt}h2{font-size:12.5pt;margin:11pt 0 4pt;break-after:avoid}p{margin:0 0 6pt}
+.lead{font-size:11pt;color:#3a475a;margin-bottom:10pt}table{width:100%;border-collapse:collapse}td,th{text-align:left;vertical-align:top;padding:3.5pt 7pt 3.5pt 0;border-bottom:.6pt solid #d7dde6}th{font-size:8.5pt;color:#55637a;font-weight:600}
+tr{break-inside:avoid}.copy{font-family:Consolas,monospace;font-size:8.4pt;line-height:1.32;background:#f1f4f9;padding:6pt 8pt;margin:4pt 0 2pt;white-space:pre-wrap}
+.step{display:grid;grid-template-columns:17pt 50pt 1fr;column-gap:7pt;padding:5pt 0;border-bottom:.6pt solid #d7dde6;break-inside:avoid}
+.n{font-weight:700;font-size:11pt}.who{font-weight:600;color:#fff;border-radius:3pt;text-align:center;font-size:8.7pt;padding:1.5pt 0;height:16pt}
+.alex{background:#44546a}.bilal{background:#4a45b5}.omar{background:#0b7a69}.quinn{background:#a34a12}
+.step h3{font-size:10.6pt;margin:0 0 2pt}.step p{margin:0 0 3pt}.say{color:#37517a;font-style:italic}
+.side{background:#fff6ea;margin:0 -7pt;padding:7pt;border-bottom:.6pt solid #ecd6b5}.tag{font-size:8pt;font-weight:600;color:#8a3d0c;margin-left:5pt}
+ul{margin:0;padding-left:14pt}li{margin-bottom:3pt}</style><body>
+<h1>Demo script: company card controls</h1>
+<p class="lead">Two scenarios. <b>Scenario 1, a new requirement</b> (about 25 minutes): a new project goes from a typed idea to an approved, locked requirement, with one request for changes and one look at rejection on the way. <b>Scenario 2, building on an existing requirement</b> (about 5 minutes): it shows that the platform considers the existing system, not just the new request. A second requirement is checked by the AI against what the project already has, and the scenario stops after the AI analysis.</p>
+<p><b>Scenario 1 story.</b> An employee loses a company card. Today the company administrator has to phone the bank to block it, which can take hours. The bank wants administrators to freeze the card themselves.</p>
+<h2>Who you play</h2>
+<table><tr><th style="width:24%">Person</th><th style="width:26%">Role in the project</th><th>What they do in the demo</th></tr>
+<tr><td><b>Alex Admin</b></td><td>Project manager</td><td>Creates the project and adds the team</td></tr>
+<tr><td><b>Bilal Analyst</b></td><td>Business analyst</td><td>Owns both requirements from start to handoff</td></tr>
+<tr><td><b>Omar Owner</b></td><td>Product owner</td><td>Answers, confirms what the AI wrote, signs off</td></tr>
+<tr><td><b>Quinn Tester</b></td><td>QA engineer</td><td>Answers, reviews, asks for a change</td></tr></table>
+<p style="margin-top:6pt">Switch person with the name button at the top right.</p>
+<h2>Before you start</h2>
+<ul><li>Start Docker and the app, then open <b>http://localhost:5173</b>. Choose Alex Admin and check that the projects load.</li>
+<li>Open the name menu and check that <b>Simulate MFA verified</b> is on. Omar cannot approve without it.</li>
+<li>Keep this PDF open beside the browser so you can copy the grey text.</li>
+<li>Do not create the project in advance. If you practise first, use another key, such as CARDT.</li>
+<li>Leave a few minutes between practice and the demo. The Gemini key has a usage limit, and one rehearsal reached it.</li></ul>
+<h2>Scenario 1 · Part 1: From idea to questions</h2>
+<div class="step"><div class="n">1</div><div class="who alex">Alex</div><div><h3>Create the project</h3><p><b>Projects &amp; requirements</b> &gt; <b>New project</b>. Fill in the fields and press <b>Create</b>.</p>
+<div class="copy">Key:          CARDS
+Name:         Corporate Cards
+Description:  Self-service controls for company cards.</div><p>Set <b>Data classification</b> to <b>Internal</b>. This matters: the default is Confidential, and Gemini is only allowed for Internal projects.</p></div></div>
+<div class="step"><div class="n">2</div><div class="who alex">Alex</div><div><h3>Add the team</h3><p>Press <b>+ Add member</b> three times: Omar Owner as <b>Product owner</b>, Bilal Analyst as <b>Business analyst</b>, Quinn Tester as <b>QA engineer</b>.</p><p class="say">"Roles decide who can do what. The owner of a requirement can never approve it."</p></div></div>
+<div class="step"><div class="n">3</div><div class="who bilal">Bilal</div><div><h3>Describe the requirement</h3><p>In the project, press <b>New requirement</b> and stay on <b>Free text</b>. Set priority to High and paste:</p>
+<div class="copy">Freeze and unfreeze employee cards</div>
+<div class="copy">Goal: cut lost-card calls to the bank by 50% within three months of launch.
+
+Today, when an employee loses a company card, the company administrator has to phone the bank to block it, which can take hours. Company administrators should be able to freeze and unfreeze employee cards themselves in the online portal, so that a lost card cannot be misused.
+
+Who: only company administrators, and only for cards of their own company. Cardholders cannot change the status.
+Rules: a frozen card must decline every new purchase. Every freeze and unfreeze must be recorded. A freeze must take effect quickly.
+Out of scope: the mobile app, replacement cards and spending limits.</div><p>Point at <b>Description check</b>: 4 of 4 found. Press <b>Analyse with AI</b>.</p></div></div>
+<div class="step"><div class="n">4</div><div class="who bilal">Bilal</div><div><h3>Show what the AI found</h3><p>Open the <b>Gaps</b> and <b>Ambiguities</b> tabs. The AI should question "quickly", because it gives no number. The <b>Existing system</b> tab is empty for now: this is the project's first requirement (Scenario 2 comes back to it). Press <b>Next: assign stakeholders</b>.</p><p class="say">"The AI does not guess the answer. It turns each gap into a question for a person."</p></div></div>
+<div class="step"><div class="n">5</div><div class="who bilal">Bilal</div><div><h3>Choose people and send the questions</h3><p>Press <b>Suggest from template</b>: Omar and Bilal appear. Press <b>+ Add stakeholder</b>, choose role <b>QA engineer</b> and person Quinn, then <b>Add</b>. Press <b>Send questions</b>.</p></div></div>
+<h2>Scenario 1 · Part 2: Answers become a specification</h2>
+<div class="step"><div class="n">6</div><div class="who bilal">Bilal</div><div><h3>Give one question to Quinn</h3><p>Open the question about speed or response time. Under <b>Reassign to</b>, pick Quinn and press <b>Reassign</b>.</p></div></div>
+<div class="step"><div class="n">7</div><div class="who quinn">Quinn</div><div><h3>Answer from My tasks</h3><p>Open <b>My tasks</b>, click the task, then click the question card. Paste the <b>Speed</b> answer from <b>Answers to paste</b>. Press <b>Submit answer</b>, then <b>Send for review</b>.</p></div></div>
+<div class="step"><div class="n">8</div><div class="who omar">Omar</div><div><h3>Answer the business goal</h3><p>Do the same with Omar's question, normally the <b>Goal</b>. To show AI help, type a few words and press <b>Help me write with AI</b>. Fill any [confirm: ...] gaps before you submit.</p></div></div>
+<div class="step"><div class="n">9</div><div class="who bilal">Bilal</div><div><h3>Answer his own and confirm the rest</h3><p>Bilal owns the requirement, so for his own questions he pastes the answer and presses <b>Save as final answer</b>: no review needed. For Quinn's and Omar's questions, press <b>Draft final answer with AI</b>, read it, and press <b>Confirm question</b>. All cards end up under <b>Confirmed</b>.</p><p class="say">"Others' answers are reviewed by the owner; the AI combines them, but a person confirms the final wording."</p></div></div>
+<div style="break-inside:avoid"><h2>Answers to paste</h2>
+<p>The AI words its questions differently each time, so match by topic. If it offers choices, the text box is called <b>Details</b>. Leave the choices empty and paste there.</p>
+<table><tr><th style="width:19%">If the question is about</th><th>Paste this</th></tr>
+<tr><td><b>Goal</b>, success measure</td><td>Cut lost-card calls to the bank by 50% within three months of launch.</td></tr>
+<tr><td><b>Speed</b>, availability, failure</td><td>A freeze or unfreeze must take effect within 10 seconds for 99% of requests. If it fails, the card keeps its old status and the administrator sees a clear message and can try again. The service is available 99.9% of the month.</td></tr>
+<tr><td><b>Steps</b>, user journey</td><td>The administrator opens Cards, finds the card by employee name or last 4 digits, chooses Freeze, picks a reason (lost, stolen or other), confirms, and sees the new status. Unfreeze follows the same steps.</td></tr>
+<tr><td><b>Records</b>, audit</td><td>Record the administrator's name, the card's last 4 digits, the action, the date and time, and the result. Keep the records for 7 years.</td></tr>
+<tr><td><b>Access</b>, login, security</td><td>Only company administrators can freeze or unfreeze, and only cards of their own company. They use the existing portal login and confirm each action with the one-time code they already use.</td></tr>
+<tr><td><b>Systems</b>, integration</td><td>Yes. The online portal already shows cards and is connected to the card system, so the first release adds only freeze and unfreeze.</td></tr>
+<tr><td><b>Scope</b></td><td>In scope: freeze and unfreeze one card at a time in the online portal. Out of scope: the mobile app, replacement cards, spending limits and freezing many cards at once.</td></tr></table></div>
+<div class="step" style="margin-top:8pt"><div class="n">10</div><div class="who bilal">Bilal</div><div><h3>Check the answers, then generate</h3><p>Press <b>Consolidate answers</b>, then <b>Check answers</b>. The AI looks for answers that contradict each other and should find nothing here. Press <b>Generate spec</b>.</p><p class="say">"From a few answers we now have user stories, acceptance criteria, rules and measurable targets, each linked to its source."</p></div></div>
+<div class="step"><div class="n">11</div><div class="who omar">Omar</div><div><h3>Confirm what the AI wrote</h3><p>Point at the <b>Next step</b> panel: it names who can confirm. As Omar, open the task in <b>My tasks</b>, press <b>Review and confirm items</b>, then <b>Confirm</b>.</p><p class="say">"Bilal ran the AI, so a second person confirms its work."</p></div></div>
+<h2>Scenario 1 · Part 3: Review, sign-off and handoff</h2>
+<div class="step"><div class="n">12</div><div class="who bilal">Bilal</div><div><h3>Check quality and send for review</h3><p>Open <b>Generate</b> &gt; <b>Quality</b> tab &gt; <b>Run quality check</b>. Sign-off needs 80 or more. Press <b>Send for review</b>.</p></div></div>
+<div class="step side"><div class="n">13</div><div class="who quinn">Quinn</div><div><h3>Ask for a change <span class="tag">Side flow: request changes</span></h3><p>Open the review from <b>My tasks</b>. Paste this in the comment box and press <b>Request changes</b>:</p><div class="copy">Show the date and time of the last freeze on the card page.</div></div></div>
+<div class="step side"><div class="n">14</div><div class="who bilal">Bilal</div><div><h3>Make the change <span class="tag">Side flow: request changes</span></h3><p>Open the task. Quinn's comment is now a checklist. On the first story, press <b>Add criterion</b> and fill in:</p>
+<div class="copy">Given:  a card was frozen before
+When:   the administrator opens the card page
+Then:   the date and time of the last freeze is shown</div><p>Press <b>Add</b>, then <b>Confirm</b> beside the new line. Tick the checklist item, write "Added an acceptance criterion", and press <b>Mark done</b>. Press <b>Re-run check</b>, wait for the score, then <b>Send for review</b>.</p><p class="say">"The change is written down, answered and traceable. Nobody can skip it: review stays locked until it is done."</p></div></div>
+<div class="step"><div class="n">15</div><div class="who quinn">Quinn</div><div><h3>Both reviewers approve</h3><p>Quinn ticks the three checks and presses <b>Approve from QA engineer</b>. Switch to <b>Omar</b>, tick the three checks and press <b>Approve from Product owner</b>.</p></div></div>
+<div class="step"><div class="n">16</div><div class="who bilal">Bilal</div><div><h3>Ask for sign-off</h3><p>Press <b>Go to approval</b>. Every line of the <b>Approval gate</b> is green. Press <b>Request sign-off</b>.</p></div></div>
+<div class="step side"><div class="n">17</div><div class="who omar">Omar</div><div><h3>Show how rejection works <span class="tag">Side flow: reject</span></h3><p>Open the sign-off from <b>My tasks</b>. Paste this in the comment box and press <b>Reject</b>:</p><div class="copy">The bank will buy a ready-made card product instead.</div><p>Read out the warning, then press <b>Cancel</b>. Do not press "Reject permanently": it closes the requirement for good and ends the demo. Clear the comment box.</p><p class="say">"Request changes means fix it and come back. Reject means stop for good, with the reason kept for everyone to see."</p></div></div>
+<div class="step"><div class="n">18</div><div class="who omar">Omar</div><div><h3>Approve</h3><p>Press <b>Approve</b>. The requirement becomes <b>version 1.0, approved and locked</b>.</p></div></div>
+<div class="step"><div class="n">19</div><div class="who bilal">Bilal</div><div><h3>Hand off and show the history</h3><p>Press <b>Go to handoff</b>, then <b>Hand off package</b>. Finish on <b>View audit trail</b>: each stage, including Quinn's change request, with its time.</p><p class="say">"We started with a few sentences. We finish with an approved requirement, and we can show how every decision was made."</p></div></div>
+<h2>If something goes wrong (both scenarios)</h2>
+<table><tr><td style="width:34%"><b>The AI step fails or says quota exceeded</b></td><td>Wait about a minute and try again. Everything already submitted is saved. Use the time to talk through the lifecycle bar.</td></tr>
+<tr><td><b>The quality score is below 80</b></td><td>Open the Quality tab and fix an issue it lists, for example with Add criterion. Confirm the new line and press Re-run check.</td></tr>
+<tr><td><b>A button is missing or grey</b></td><td>Check the name at the top right. Most buttons only show for the right person.</td></tr>
+<tr><td><b>The Existing system tab is empty in Scenario 2</b></td><td>The AI words its findings differently each time. Check that REQ-001 is in the same project and the document's statements were accepted, then press Re-run analysis. A re-run adds only new findings.</td></tr>
+<tr><td><b>The AI reports a conflict in step 10</b></td><td>Use it: choose the right answer, write why, and record the decision. It is a good extra to show.</td></tr></table>
+<h2>Questions you may get</h2>
+<table><tr><td style="width:34%"><b>Can the AI approve anything?</b></td><td>No. It suggests and drafts. People confirm, review and sign off.</td></tr>
+<tr><td><b>What if the requirement changes later?</b></td><td>Start a change with a reason. A new draft version opens, and version 1.0 stays valid until the new one is signed off.</td></tr>
+<tr><td><b>Where does the data go?</b></td><td>The AI provider here, Gemini, is only allowed for projects marked Internal. Confidential project text is not sent to it. This demo uses made-up data only.</td></tr>
+<tr><td><b>Does it know our current system?</b></td><td>Yes. It reads the project's other requirements and the documents accepted on the <b>Current system</b> tab (PDF, Word, Excel), as Scenario 2 shows. It can also check source code on GitHub, once a GitHub App is set up (not part of this demo). The code itself is never stored. Confluence is planned.</td></tr>
+<tr><td><b>What comes next?</b></td><td>Architecture, development and testing are planned phases. They are shown locked in the menu.</td></tr></table>
+<h1 style="break-before:page;font-size:17pt">Scenario 2: building on an existing requirement</h1>
+<p class="lead" style="font-size:10pt">The bank now wants stolen cards blocked and replaced. The point to make: <b>the platform considers the existing system, not just the new request.</b> It reads the project's existing requirements (here REQ-001) and the documents accepted on the project's <b>Current system</b> tab. We stop after the AI analysis.</p>
+<p><b>Start from:</b> the CARDS project with REQ-001 at any stage. You play Bilal. Sample file: <b>docs/samples/corporate-cards-current-system.docx</b> (made-up content).</p>
+<div class="step"><div class="n">1</div><div class="who bilal">Bilal</div><div><h3>Add how things work today</h3><p>Open CARDS &gt; <b>Current system</b> tab &gt; <b>Add documents</b>. Drop in the sample file and press <b>Upload 1 file</b>, then <b>Done</b>. Press <b>Review statements</b>, tick the box at the top to select all, and press <b>Accept as current system</b>.</p></div></div>
+<div class="step"><div class="n">2</div><div class="who bilal">Bilal</div><div><h3>Describe the new requirement</h3><p>Press <b>New requirement</b> (Free text, priority Medium), paste the title and text, and press <b>Analyse with AI</b>.</p>
+<div class="copy">Block a stolen card and order a replacement</div>
+<div class="copy">Goal: get employees a working card again within 5 working days of a theft.
+
+When a company card is stolen, the company administrator should block it in the online portal and order a replacement card for the same employee.
+
+Who: only company administrators, for cards of their own company.
+Rules: a blocked card can never be unfrozen. Every block and replacement order must be recorded.
+Out of scope: the mobile app and spending limits.</div></div></div>
+<div class="step"><div class="n">3</div><div class="who bilal">Bilal</div><div><h3>Show the Existing system tab</h3><p>Read out <b>Checked against 1 other requirement and 1 document</b>. Open <b>Existing system</b>. Expect findings such as:</p>
+<ul><li><b>Conflict</b>: the goal says 5 working days, but today a replacement takes 7 (the document).</li>
+<li><b>Impact</b>: freeze and unfreeze in REQ-001 now meet a permanent block.</li>
+<li><b>Reuse</b>: the portal freeze and the audit record already exist.</li></ul>
+<p>Each finding has a source chip, such as <b>REQ-001 · Freeze and unfreeze employee cards</b> or the document. Click one to open it.</p>
+<p class="say">"Our platform considers the existing system, not just the new request. It reads our existing requirements and documents, so we see conflicts and impact before anything is built. Every claim points to its source."</p></div></div>
+</body></html>
