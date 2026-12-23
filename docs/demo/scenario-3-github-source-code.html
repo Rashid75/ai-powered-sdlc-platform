@@ -1,0 +1,69 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Demo script: Scenario 3, checking against the source code</title><style>
+@page{size:A4;margin:11mm 15mm 13mm;@bottom-right{content:counter(page) " / " counter(pages);font:8pt "Segoe UI";color:#667}}
+*{box-sizing:border-box}body{font:9.2pt/1.34 "Segoe UI",Arial,sans-serif;color:#16202e;margin:0;-webkit-print-color-adjust:exact}
+h1{font-size:21pt;line-height:1.15;margin:0 0 4pt}h2{font-size:12.5pt;margin:11pt 0 4pt;break-after:avoid}p{margin:0 0 6pt}
+.lead{font-size:11pt;color:#3a475a;margin-bottom:10pt}table{width:100%;border-collapse:collapse}td,th{text-align:left;vertical-align:top;padding:3.5pt 7pt 3.5pt 0;border-bottom:.6pt solid #d7dde6}th{font-size:8.5pt;color:#55637a;font-weight:600}
+tr{break-inside:avoid}.copy{font-family:Consolas,monospace;font-size:8.4pt;line-height:1.32;background:#f1f4f9;padding:6pt 8pt;margin:4pt 0 2pt;white-space:pre-wrap}
+.step{display:grid;grid-template-columns:17pt 50pt 1fr;column-gap:7pt;padding:5pt 0;border-bottom:.6pt solid #d7dde6;break-inside:avoid}
+.n{font-weight:700;font-size:11pt}.who{font-weight:600;color:#fff;border-radius:3pt;text-align:center;font-size:8.7pt;padding:1.5pt 0;height:16pt}
+.alex{background:#44546a}.bilal{background:#4a45b5}.omar{background:#0b7a69}.quinn{background:#a34a12}
+.step h3{font-size:10.6pt;margin:0 0 2pt}.step p{margin:0 0 3pt}.say{color:#37517a;font-style:italic}
+.side{background:#fff6ea;margin:0 -7pt;padding:7pt;border-bottom:.6pt solid #ecd6b5}.tag{font-size:8pt;font-weight:600;color:#8a3d0c;margin-left:5pt}
+ul{margin:0;padding-left:14pt}li{margin-bottom:3pt}</style><body>
+<h1>Scenario 3: checking against the source code on GitHub</h1>
+<p class="lead">SNB wants its POS Finance merchants to pay the first installment sooner. The point to make: <b>the platform checks a new requirement against the code that runs today, not only against documents.</b> It reads a code index of a GitHub repository (names of rules, screens and functions, with file and line, never the code itself) and the AI cites what it finds. About 10 minutes, in a new project; we stop after the AI analysis.</p>
+<p><b>Fill in before the demo</b> (keep these out of this file, which is public):</p>
+<table><tr><th style="width:30%">Placeholder</th><th>What to note down</th></tr>
+<tr><td><b>[organisation]</b> / <b>[repository]</b></td><td>The GitHub organisation and the repository holding the POS Finance code, and its <b>[branch]</b>.</td></tr>
+<tr><td><b>[rule]</b> = <b>[current value]</b></td><td>The constant in the code that sets the days until the first installment, and its value today. Pick a requirement value that differs from it (this script uses 30).</td></tr>
+<tr><td><b>[file:line]</b></td><td>Where that constant is, as the platform cites it after step 4.</td></tr></table>
+<h2>Who you play</h2>
+<table><tr><th>Person</th><th>Role in the project</th><th>What they do in the demo</th></tr>
+<tr><td><b>Alex Admin</b></td><td>Project manager</td><td>Creates the project, adds the team, connects GitHub</td></tr>
+<tr><td><b>Bilal Analyst</b></td><td>Business analyst</td><td>Owns the requirement and runs the AI analysis</td></tr>
+<tr><td><b>Omar Owner</b></td><td>Product owner</td><td>Receives the question the AI raises about the code</td></tr></table>
+<p>Switch person with the name button at the top right.</p>
+<h2>Before you start</h2>
+<ul>
+<li><b>GitHub App:</b> the server must have the GitHub App settings and secrets, and the App's callback URL must point to this system's address followed by <b>/github/callback</b>. The App must be installed on <b>[organisation]</b> with access to <b>[repository]</b>.</li>
+<li><b>Gemini:</b> as Alex, open <b>Templates &amp; policies &gt; AI providers</b> and check that <b>AI analysis: gaps, ambiguities, risks and questions</b> uses <b>Gemini</b>. Gemini only receives projects marked <b>Internal</b> (step 1).</li>
+<li><b>Approval:</b> Gemini will receive names and file paths from <b>[repository]</b> (never the code). Get the data owner's approval first.</li>
+<li>Do not create the project in advance; practise with another key, such as SNBPT. The Gemini key has a usage limit.</li>
+</ul>
+<h2>Part 1: Set up the project</h2>
+<div class="step"><div class="n">1</div><div class="who alex">Alex</div><div><h3>Create the project</h3><p><b>Projects &amp; requirements &gt; New project</b>. Fill in the fields and press <b>Create</b>.</p>
+<div class="copy">Key: SNBPOS
+Name: SNB POS Finance
+Description: Point-of-sale financing for SNB business customers.</div>
+<p>Set <b>Data classification</b> to <b>Internal</b>. This matters: the default is Confidential, and Gemini is only allowed for Internal projects.</p></div></div>
+<div class="step"><div class="n">2</div><div class="who alex">Alex</div><div><h3>Add the team</h3><p>In the project, press <b>Add member</b> twice: <b>Bilal Analyst</b> as <b>Business analyst</b>, <b>Omar Owner</b> as <b>Product owner</b>.</p></div></div>
+<div class="step"><div class="n">3</div><div class="who alex">Alex</div><div><h3>Connect GitHub</h3><p>Open the <b>Current system</b> tab &gt; <b>Source code</b> &gt; <b>Connect GitHub repository</b>. Press <b>Connect GitHub</b> and sign in to GitHub in the window that opens (nothing changes on GitHub). The <b>[organisation]</b> account appears. Choose <b>[repository]</b>, type <b>[branch]</b> and press <b>Connect</b>.</p>
+<p class="say">"The platform reads the code read-only through our GitHub App, one repository at a time, with a short-lived key it never stores. It keeps names with file and line, never the code, and removes secrets."</p></div></div>
+<div class="step"><div class="n">4</div><div class="who alex">Alex</div><div><h3>Analyse the code</h3><p>On the repository card press <b>Analyse latest commit</b>. Wait a minute or two until it shows the commit and the languages.</p></div></div>
+<h2>Part 2: Check a new requirement against the code</h2>
+<div class="step"><div class="n">5</div><div class="who bilal">Bilal</div><div><h3>Describe the new requirement</h3><p>In SNBPOS press <b>New requirement</b> (Free text, priority Medium), paste the title and text, and press <b>Analyse with AI</b>.</p>
+<div class="copy">SNB merchants: first installment 30 days after payout</div>
+<div class="copy">Goal: give SNB merchants predictable repayments in POS Finance.
+
+When an SNB business customer accepts a POS Finance offer, the first installment must be due 30 days after the financing is paid out. The initial offer screen must show this installment date before the merchant continues.
+
+Who: SNB business customers applying for POS Finance. Merchants who bank elsewhere keep connecting their bank account first, as they do today.
+Rules: the offer must show the installment amount and the due date.
+Out of scope: the credit decision and pricing.</div>
+<p>Keep the wording close to <b>[rule]</b> (for example the spelling <b>installment</b>): the platform matches the words used in the code.</p></div></div>
+<div class="step"><div class="n">6</div><div class="who bilal">Bilal</div><div><h3>Show what the code says today</h3><p>Point at the grounding line: it names the repository and the commit it checked. Open <b>Existing system</b>. The AI words its findings differently each time; expect:</p>
+<ul><li><b>Conflict</b>: the requirement says 30 days, but the code sets <b>[rule] = [current value]</b> in <b>[file:line]</b>.</li>
+<li><b>Impact</b>: the POS Finance initial offer screen shows the due date and has to change.</li>
+<li><b>Reuse</b> (may appear): an existing date helper; the path for merchants who bank elsewhere stays as it is.</li></ul>
+<p>Each code finding has a source chip with the file, line, repository and commit, marked <b>code</b>. Click it to open the repository on the Current system tab.</p>
+<p class="say">"Nobody told the platform what the code does today. It found the rule, the file and the line, at a known commit, before anyone started building."</p></div></div>
+<div class="step"><div class="n">7</div><div class="who bilal">Bilal</div><div><h3>Show that a person decides</h3><p>Point at <b>Draft questions ready</b> and press <b>Next: assign stakeholders</b>. One draft asks whether the due date moves from [current value] to 30 days. Press <b>Suggest from template</b>: Omar is offered for it. Stop here, or press <b>Send questions</b> to show Omar receiving it in <b>My tasks</b>.</p>
+<p class="say">"The AI flags and asks. The product owner decides, and the answer is recorded."</p></div></div>
+<h2>If something goes wrong</h2>
+<table><tr><th style="width:36%">What you see</th><th>What to do</th></tr>
+<tr><td>"GitHub App is not configured", or GitHub asks for a callback URL</td><td>An administrator adds the App settings and secrets and restarts the API; in the App on GitHub, set the callback URL to this system's address + <b>/github/callback</b>.</td></tr>
+<tr><td>No GitHub account appears after signing in</td><td>Press <b>Refresh from GitHub</b>. If GitHub says the App is not installed, an organisation owner installs it first.</td></tr>
+<tr><td>The AI step fails or says quota exceeded</td><td>Wait about a minute and try again. Everything already submitted is saved.</td></tr>
+<tr><td>The AI ran but no code finding appears</td><td>Check the project is <b>Internal</b> and the repository card shows a finished analysis, then press <b>Re-run analysis</b>. A re-run adds only new findings. The requirement must use the words in <b>[rule]</b> (here "installment" and "days").</td></tr>
+</table>
+</body></html>
