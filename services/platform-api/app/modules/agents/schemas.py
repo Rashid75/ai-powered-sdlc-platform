@@ -103,9 +103,15 @@ class Citation(BaseModel):
     requirement_id: UUID | None = None
     requirement_key: str | None = None
     title: str
-    # approved, in_progress, or documentation (project-level "Current system" documents)
+    # approved, in_progress, documentation (project-level "Current system" documents), or code
+    # (an entry of the code index: repository, file and line at a commit; never code)
     status: str
     document_id: UUID | None = None
+    repository_id: UUID | None = None
+    snapshot_id: UUID | None = None
+    path: str | None = None
+    line: int | None = None
+    commit_sha: str | None = None
 
 
 class AnalysisFinding(BaseModel):
@@ -126,6 +132,8 @@ class AnalysisGrounding(BaseModel):
     documents_checked: int
     passages: int
     new_answers: int
+    code_repositories: int = 0
+    code_passages: int = 0
 
 
 class AnalysisQuestions(BaseModel):

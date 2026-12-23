@@ -74,21 +74,30 @@ describe('AI analysis screen', () => {
           ...finding('f9', 'impact', 'medium', 'Touches card-policy.xlsx'),
           citations: [{ ref: 'DOC/card-policy.xlsx#4', requirement_id: null, requirement_key: null, title: 'card-policy.xlsx', status: 'documentation', document_id: 'd1' }],
         },
+        {
+          ...finding('f10', 'impact', 'high', 'Existing rule MAX_TRANSFER_SAR'),
+          citations: [{
+            ref: 'acme/payments:src/payments/service.py#L2', requirement_id: null, requirement_key: null,
+            title: 'acme/payments @ 1111111', status: 'code', repository_id: 'repo1', path: 'src/payments/service.py', line: 2,
+            commit_sha: '1111111111111111111111111111111111111111',
+          }],
+        },
         finding('f8', 'decision', 'medium', 'Open decision in Q-02'),
       ],
-      grounding: { requirements_checked: 12, documents_checked: 2, passages: 9, new_answers: 2 },
+      grounding: { requirements_checked: 12, documents_checked: 2, passages: 9, new_answers: 2, code_repositories: 1, code_passages: 4 },
     });
     const run = vi.spyOn(endpoints, 'runAgent').mockResolvedValue({} as never);
     const user = userEvent.setup();
     renderApp('/requirements/r1?tab=analysis');
 
-    expect(await screen.findByText('Checked against 12 other requirements and 2 documents in this project (9 relevant passages).')).toBeInTheDocument();
+    expect(await screen.findByText('Checked against 12 other requirements and 2 documents in this project (9 relevant passages). Also checked the code index of 1 repository (4 relevant entries).')).toBeInTheDocument();
     const groups = screen.getByRole('tablist', { name: 'Analysis findings' });
-    await user.click(within(groups).getByRole('tab', { name: 'Existing system · 3' }));
+    await user.click(within(groups).getByRole('tab', { name: 'Existing system · 4' }));
     expect(screen.getByText('Conflict · high')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'REQ-003/BR-01 · Card policy · approved' })).toHaveAttribute('href', '/requirements/r3');
     expect(screen.getByRole('link', { name: 'REQ-011 · Beneficiaries · in progress' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'DOC/card-policy.xlsx#4 · card-policy.xlsx · current system' })).toHaveAttribute('href', '/projects/p1?tab=current-system');
+    expect(screen.getByRole('link', { name: 'src/payments/service.py:2 · acme/payments @ 1111111 · code' })).toHaveAttribute('href', '/projects/p1?tab=current-system');
     await user.click(within(groups).getByRole('tab', { name: 'Decisions · 1' }));
     expect(screen.getByText('Open decision in Q-02')).toBeInTheDocument();
 

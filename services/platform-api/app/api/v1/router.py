@@ -6,6 +6,7 @@ from app.api.v1 import health
 from app.modules.agents import api as agents_api
 from app.modules.ai_providers import api as ai_providers_api
 from app.modules.audit import api as audit_api
+from app.modules.code_sources import api as code_sources_api
 from app.modules.dashboard import api as dashboard_api
 from app.modules.documents import api as documents_api
 from app.modules.identity import api as identity_api
@@ -29,6 +30,7 @@ api_v1_router.include_router(notifications_api.router)
 api_v1_router.include_router(ai_providers_api.router)
 api_v1_router.include_router(agents_api.router)
 api_v1_router.include_router(documents_api.router)
+api_v1_router.include_router(code_sources_api.router)
 api_v1_router.include_router(workflows_api.router)
 api_v1_router.include_router(dashboard_api.router)
 

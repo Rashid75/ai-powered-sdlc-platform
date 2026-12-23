@@ -12,6 +12,12 @@ import type {
   Assignment,
   AuthConfig,
   ChangeRequest,
+  CodeFile,
+  CodeRepository,
+  CodeDependency,
+  CodeSnapshot,
+  CodeSymbol,
+  GitHubInstallation,
   Comment,
   Confirmation,
   Conflict,
@@ -23,6 +29,8 @@ import type {
   DocumentInfo,
   Finding,
   Gate,
+  GitHubStatus,
+  InstallationRepository,
   Handoff,
   Item,
   Me,
@@ -218,6 +226,38 @@ export const endpoints = {
     return response.data;
   },
   deleteDocument: async (docId: string) => { await api.delete(`/documents/${docId}`); },
+  repositories: (projectId: string) => get<CodeRepository[]>(`/projects/${projectId}/repositories`),
+  githubStatus: (projectId: string) => get<GitHubStatus>(`/projects/${projectId}/repositories/github`),
+  /** Connects through a GitHub App installation linked to the project (the only way). */
+  connectRepository: (projectId: string, body: { installation_id: number; repository: string; branch: string }) =>
+    post<CodeRepository>(`/projects/${projectId}/repositories`, {
+      ...body, auth_method: 'app', branch: body.branch || null, authorised: true,
+    }),
+  githubInstallations: (projectId: string) => get<GitHubInstallation[]>(`/projects/${projectId}/github/installations`),
+  startGitHubInstallation: (projectId: string) =>
+    post<{ url: string; state: string }>(`/projects/${projectId}/github/installations/start`),
+  /** Sign in to GitHub to link installations of the App that already exist. */
+  signInToLinkGitHub: (projectId: string) =>
+    post<{ url: string; state: string }>(`/projects/${projectId}/github/installations/sign-in`),
+  /** With an installation id: the one GitHub returned from installing. Without: every
+   * installation of the App the person can use (404 when there is none). */
+  linkGitHubInstallation: (projectId: string, body: { installation_id?: number; code: string; state: string }) =>
+    post<GitHubInstallation[]>(`/projects/${projectId}/github/installations`, body),
+  installationRepositories: (projectId: string, installationId: number) =>
+    get<InstallationRepository[]>(`/projects/${projectId}/github/installations/${installationId}/repositories`),
+  unlinkGitHubInstallation: (projectId: string, linkId: string) =>
+    post<GitHubInstallation>(`/projects/${projectId}/github/installations/${linkId}/unlink`),
+  analyseRepository: (repositoryId: string) => post<CodeSnapshot>(`/repositories/${repositoryId}/analyse`),
+  checkRepository: (repositoryId: string) => post<CodeRepository>(`/repositories/${repositoryId}/check`),
+  snapshotSymbols: (snapshotId: string, kind: string, q: string, offset: number, limit: number) =>
+    get<{ items: CodeSymbol[]; total: number }>(`/snapshots/${snapshotId}/symbols`, { kind: kind || undefined, q, offset, limit }),
+  snapshotDependencies: (snapshotId: string, q: string, offset: number, limit: number) =>
+    get<{ items: CodeDependency[]; total: number }>(`/snapshots/${snapshotId}/dependencies`, { q, offset, limit }),
+  disconnectRepository: (repositoryId: string, reason: string) =>
+    post<CodeRepository>(`/repositories/${repositoryId}/disconnect`, { reason }),
+  repositorySnapshots: (repositoryId: string) => get<CodeSnapshot[]>(`/repositories/${repositoryId}/snapshots`),
+  snapshotFiles: (snapshotId: string, q: string, offset: number, limit: number) =>
+    get<{ items: CodeFile[]; total: number }>(`/snapshots/${snapshotId}/files`, { q, offset, limit }),
   retryDocument: (docId: string) => post<DocumentInfo>(`/documents/${docId}/retry`),
   statements: (docId: string) => get<Statement[]>(`/documents/${docId}/statements`),
   acceptStatements: (docId: string, ids: string[]) =>

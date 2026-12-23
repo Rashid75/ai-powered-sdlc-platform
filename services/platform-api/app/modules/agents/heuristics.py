@@ -190,6 +190,7 @@ def analyse(ctx: dict[str, Any]) -> dict[str, Any]:
             "audit_compliance",
         )
     _existing_system(ctx, add, findings, questions)
+    _code_index(ctx, add, findings, questions)
     _open_decisions(ctx, add, findings, questions)
     systems = [name for name, hints in SYSTEM_HINTS.items() if any(h in text for h in hints)]
     impact_reason = (
@@ -306,6 +307,77 @@ def _existing_system(
                 "rationale": f"Overlaps with {key} in the same project",
                 "section": None,
                 "suggested_role": role,
+                "mandatory": False,
+                "options": [],
+                "finding_index": len(findings) - 1,
+            }
+        )
+
+
+def _plain(number: str) -> str:
+    """2.50 and 2.5 are the same value; 20000 keeps its zeros."""
+    return number.rstrip("0").rstrip(".") if "." in number else number
+
+
+def _code_index(
+    ctx: dict[str, Any],
+    add: Any,
+    findings: list[dict[str, Any]],
+    questions: list[dict[str, Any]],
+) -> None:
+    """Rules-engine version of the code check: a business-rule constant about the same thing with
+    a value the requirement does not mention, and existing routes or entities that strongly
+    overlap, are flagged for a person to confirm. Like the requirement check it never reports a
+    conflict (it cannot tell one apart from a coincidence); every flag cites its file and line."""
+    code = ctx.get("read_code_index") or {}
+    passages = code.get("passages") or []
+    if not passages:
+        return
+    numbers = {_plain(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", _text(ctx))}
+    reported = 0
+    for p in passages:
+        if reported >= 3:
+            break
+        kind = p.get("symbol_kind")
+        where = f"{p['path']} line {p['line']} ({p['repository']} at {p['commit_sha'][:7]})"
+        if kind == "rule" and numbers:
+            name, _, value = p["text"].partition(" = ")
+            value = value.split(",", 1)[0].strip()
+            if not re.fullmatch(r"-?\d+(?:\.\d+)?", value) or _plain(value) in numbers:
+                continue
+            ok = add(
+                "impact",
+                f"Existing rule {name.removeprefix('rule ')}",
+                f"The current code sets {name.removeprefix('rule ')} = {value} in {where}, a "
+                "value this requirement does not mention. Confirm whether it changes.",
+                "high",
+            )
+            ask = (
+                f"The code currently uses {name.removeprefix('rule ')} = {value}. Should this "
+                "requirement change that value, and to what?"
+            )
+        elif kind in ("route", "entity") and p.get("relevance", 0) >= 2:
+            label = "API route" if kind == "route" else "data entity"
+            ok = add(
+                "impact",
+                f"Existing {label} in the code",
+                f"The current code already has the {label} {p['text'].split(', in ')[0]} in "
+                f"{where}. Confirm whether this requirement changes or reuses it.",
+                "medium",
+            )
+            ask = f"Does this requirement change or reuse the existing {label} in {p['path']}?"
+        else:
+            continue
+        if not ok:
+            continue
+        findings[-1]["citations"] = [p["ref"]]
+        reported += 1
+        questions.append(
+            {
+                "text": ask,
+                "rationale": "Found in the code of the current system",
+                "section": None,
+                "suggested_role": "solution_architect",
                 "mandatory": False,
                 "options": [],
                 "finding_index": len(findings) - 1,

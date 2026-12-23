@@ -1,6 +1,7 @@
 import type { RouteObject } from 'react-router';
 
 import { AiProvidersPage } from '../features/ai/AiProvidersPage';
+import { GitHubCallbackPage } from '../features/codeSources/GitHubCallbackPage';
 import { NewRequirementPage } from '../features/requirements/NewRequirementPage';
 import { RequirementPage } from '../features/requirements/RequirementPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
@@ -31,4 +32,6 @@ export const routes: RouteObject[] = [
       { path: '*', element: <NotFoundPage /> },
     ],
   },
+  // The GitHub sign-in popup lands here (outside the app layout); it only hands the result back.
+  { path: '/github/callback', element: <GitHubCallbackPage /> },
 ];

@@ -83,7 +83,7 @@ Matches the "build first" scope in [requirement-phase.md](product/requirement-ph
 
 | Phase | Scope | Status |
 |---|---|---|
-| 7.1 | Project knowledge base | ⏳ |
+| 7.1 | Project knowledge base: current-system documents ✅; existing source code from GitHub only (no code stored) ✅: GitHub App (recommended) and temporary token, background and incremental analysis, code index, webhooks, retention, Requirement Analyst cites code ✅; real-GitHub trial pending egress approval ⏳ ([details](implementation/code-sources.md)) | 🟡 |
 | 7.2 | Workshop assistant | ⏳ |
 | 7.3 | Traceability matrix | ✅ |
 | 7.4 | Change impact analysis | ⏳ |

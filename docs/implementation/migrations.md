@@ -32,6 +32,10 @@ run and `test_models_match_migrations` fails on any model/migration drift.
 | `0027_existing_system_findings` | `requirements` | finding kinds conflict, duplicate, impact, reuse, dependency, decision; `findings.citations` JSONB (downgrade deletes findings of the new kinds) | [4-5](stage-4-5-ai-and-agents.md) |
 | `0028_project_documents` | `documents` | requirement_id nullable on documents and statements (project-level "Current system" documents); partial unique index (project_id, sha256) where requirement_id is null (downgrade deletes project documents) | [4-5](stage-4-5-ai-and-agents.md) |
 | `0029_requirement_delete` | `requirements` | soft delete: deleted_at, deleted_by, delete_reason on requirements (downgrade brings deleted requirements back) | [8](stage-8-business-requirement-screens.md) |
+| `0030_code_sources` | `code_sources` (new) | GitHub repositories connected to projects, their analyses per commit and the metadata of analysed files; no code is stored (downgrade drops the schema) | [code sources](code-sources.md) |
+| `0031_github_app_installations` | `code_sources` | repositories.auth_method (app/pat/public, backfilled), new `installations` table linking GitHub App installations to projects (downgrade drops both) | [code sources](code-sources.md) |
+| `0032_code_index` | `code_sources` | incremental-analysis counts, index counts and retention marker on snapshots; new `symbols` (code index: names with file and line, no code), `dependencies` and `webhook_deliveries` tables (downgrade drops them) | [code sources](code-sources.md) |
+| `0033_github_app_only` | `code_sources` | GitHub App only: `repositories.auth_method` defaults to `app`; connections still using the removed token option are marked `access_revoked` (downgrade restores the default only) | [code sources](code-sources.md) |
 
 Apply: `uv run alembic upgrade head` (dev DB) — the test DB is migrated by the test fixture.
 New module: `uv run python scripts/new_module_migration.py <NNNN> <slug> <schema>`.

@@ -10,6 +10,8 @@
 *.pfx
 secrets/
 credentials*.json
+# Local test scenarios built from real (private) repositories: never committed
+local-test-scenarios/
 
 # ---------------------------------------------------------------
 # Product reference material kept outside the repository

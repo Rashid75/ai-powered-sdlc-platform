@@ -69,16 +69,56 @@ class Settings(BaseSettings):
     # Document upload.
     upload_max_bytes: int = 10 * 1024 * 1024
 
+    # Existing-system source code, read from GitHub only and never stored (limits per analysis).
+    code_max_files: int = 5000
+    code_max_total_bytes: int = 50 * 1024 * 1024
+    code_max_file_bytes: int = 1024 * 1024
+    # Code index rows per analysis (classes, functions, routes, entities, rules).
+    code_max_symbols: int = 50_000
+    # Incremental analysis: read only changed files when at most this many changed.
+    code_incremental_enabled: bool = True
+    code_incremental_max_changed: int = 300
+    # Retention: per-file details are kept for the newest N completed analyses of a repository.
+    code_keep_snapshot_details: int = 5
+    # GitHub (or GitHub Enterprise Server): deployment configuration, never user input.
+    # Access is through the platform's GitHub App only (see app/modules/code_sources/github.py):
+    # github_app_id here, private key in APP_SECRET_GITHUB_APP_KEY.
+    github_api_url: str = "https://api.github.com"
+    github_web_host: str = "github.com"
+    github_timeout_seconds: int = 60
+    github_max_archive_bytes: int = 100 * 1024 * 1024
+    # Hosts GitHub may redirect an archive download to (besides the API host). No credential is
+    # ever sent there: the redirect URL carries its own short-lived authorisation. For GitHub
+    # Enterprise Server, set the instance's download host(s).
+    github_download_hosts: Annotated[tuple[str, ...], NoDecode] = ("codeload.github.com",)
+    github_app_id: str = ""
+    # The GitHub App's OAuth client id, for checking on GitHub which App installations the person
+    # linking them may use. Its secret is APP_SECRET_GITHUB_APP_CLIENT_SECRET.
+    github_app_client_id: str = ""
+    # The App's URL name (github.com/apps/<slug>), for sending people to install it.
+    github_app_slug: str = ""
+    github_max_retries: int = 2
+    github_max_retry_wait_seconds: int = 10
+
     # AI runs: hard ceilings that no database configuration can raise.
     ai_max_input_chars: int = 60_000
     ai_request_timeout_seconds: int = 60
+
+    @field_validator("github_app_id")
+    @classmethod
+    def _check_app_id(cls, value: str) -> str:
+        if value and not value.isdigit():
+            raise ValueError("github_app_id must be the GitHub App's numeric id")
+        return value
 
     @field_validator("log_level", mode="before")
     @classmethod
     def _upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
 
-    @field_validator("oidc_algorithms", "oidc_mfa_amr_values", mode="before")
+    @field_validator(
+        "oidc_algorithms", "oidc_mfa_amr_values", "github_download_hosts", mode="before"
+    )
     @classmethod
     def _split_csv(cls, value: object) -> object:
         if isinstance(value, str):

@@ -41,8 +41,9 @@ const KIND_LABEL: Record<string, string> = {
   dependency: 'Dependency', decision: 'Decision',
 };
 
-/** Where an existing-system finding comes from; each chip opens the requirement it cites. */
-const CITED_AS: Record<string, string> = { approved: 'approved', documentation: 'current system' };
+/** Where an existing-system finding comes from; each chip opens the requirement it cites, or the
+ * project's current-system tab for documentation and code. */
+const CITED_AS: Record<string, string> = { approved: 'approved', documentation: 'current system', code: 'code' };
 
 function Sources({ citations, projectId }: { citations: Citation[]; projectId: string }) {
   return (
@@ -51,7 +52,9 @@ function Sources({ citations, projectId }: { citations: Citation[]; projectId: s
         <Chip key={c.ref} size="small" variant="outlined" clickable component={RouterLink}
           // Project documentation lives on the project page; everything else on its requirement.
           to={c.requirement_id ? `/requirements/${c.requirement_id}` : `/projects/${projectId}?tab=current-system`}
-          label={`${c.ref} · ${c.title} · ${CITED_AS[c.status] ?? 'in progress'}`}
+          label={c.status === 'code'
+            ? `${c.path ?? c.ref}:${c.line ?? ''} · ${c.title} · code`
+            : `${c.ref} · ${c.title} · ${CITED_AS[c.status] ?? 'in progress'}`}
           sx={{ maxWidth: '100%' }} />
       ))}
     </Stack>
@@ -63,12 +66,16 @@ function Grounding({ view, canRun, busy, onRerun }: { view: AnalysisView; canRun
   const g = view.grounding;
   if (!g) return null;
   const docs = g.documents_checked ? ` and ${g.documents_checked} document${g.documents_checked === 1 ? '' : 's'}` : '';
+  const code = g.code_repositories
+    ? ` Also checked the code index of ${g.code_repositories} repositor${g.code_repositories === 1 ? 'y' : 'ies'} (${g.code_passages ?? 0} relevant entr${g.code_passages === 1 ? 'y' : 'ies'}).`
+    : '';
   return (
     <Stack spacing={1} sx={{ mt: 1.5 }}>
       <Typography variant="body2" color="text.secondary">
         {g.requirements_checked === 0
           ? 'No other requirements in this project yet, so there was nothing existing to check against.'
           : `Checked against ${g.requirements_checked} other requirement${g.requirements_checked === 1 ? '' : 's'}${docs} in this project (${g.passages} relevant passage${g.passages === 1 ? '' : 's'}).`}
+        {code}
       </Typography>
       {g.new_answers > 0 && (
         <Alert severity="info" action={canRun ? (

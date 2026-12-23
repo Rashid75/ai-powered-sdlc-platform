@@ -131,6 +131,8 @@ def analysis(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> A
             requirements_checked=grounding.get("requirements_checked", 0),
             documents_checked=grounding.get("documents_checked", 0),
             passages=grounding.get("passages", 0),
+            code_repositories=grounding.get("code_repositories", 0),
+            code_passages=grounding.get("code_passages", 0),
             new_answers=len(confirmed - set(grounding.get("answers_used", []))),
         )
         if run and run.status == "succeeded" and isinstance(grounding, dict)

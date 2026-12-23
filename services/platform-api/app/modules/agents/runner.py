@@ -234,7 +234,9 @@ def _ground(ctx: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
     dropped, together with the question drafted for it, so the agent cannot invent claims about
     the system. Other kinds carry no citations."""
     knowledge = ctx.get("read_project_knowledge") or {}
+    code = ctx.get("read_code_index") or {}
     by_ref = {p["ref"]: p for p in knowledge.get("passages", [])}
+    code_refs = {p["ref"]: p for p in code.get("passages", [])}
     findings: list[dict[str, Any]] = []
     moved: dict[int, int] = {}
     dropped = 0
@@ -242,6 +244,24 @@ def _ground(ctx: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
         cites: list[dict[str, Any]] = []
         if f["kind"] in EXISTING_SYSTEM:
             for ref in dict.fromkeys(f.get("citations") or []):
+                c = code_refs.get(ref)
+                if c:
+                    cites.append(
+                        {
+                            "ref": ref,
+                            "requirement_id": None,
+                            "requirement_key": None,
+                            "title": f"{c['repository']} @ {c['commit_sha'][:7]}",
+                            "status": "code",
+                            "document_id": None,
+                            "repository_id": c["repository_id"],
+                            "snapshot_id": c["snapshot_id"],
+                            "path": c["path"],
+                            "line": c["line"],
+                            "commit_sha": c["commit_sha"],
+                        }
+                    )
+                    continue
                 p = by_ref.get(ref)
                 if p:
                     cites.append(
@@ -274,7 +294,9 @@ def _ground(ctx: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
         "grounding": {
             "requirements_checked": knowledge.get("requirements_checked", 0),
             "documents_checked": knowledge.get("documents_checked", 0),
-            "passages": len(by_ref),
+            "passages": len(by_ref) + len(code_refs),
+            "code_repositories": len(code.get("repositories", [])),
+            "code_passages": len(code_refs),
             "dropped_uncited": dropped,
             "answers_used": [a["question_key"] for a in ctx.get("read_confirmed_answers", [])],
         },

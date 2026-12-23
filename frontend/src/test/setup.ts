@@ -19,6 +19,8 @@ vi.mock('../shared/api/endpoints', async (importOriginal) => {
       projectPermissions: vi.fn(() => Promise.resolve([])),
       // Project pages show the current-system documents; none unless a test says otherwise.
       projectDocuments: vi.fn(() => Promise.resolve([])),
+      repositories: vi.fn(() => Promise.resolve([])),
+      githubInstallations: vi.fn(() => Promise.resolve([])),
       deletedRequirements: vi.fn(() => Promise.resolve([])),
     },
   };

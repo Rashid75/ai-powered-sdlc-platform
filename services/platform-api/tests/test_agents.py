@@ -492,7 +492,7 @@ def test_analysis_view_and_ask_stakeholder(db_client: TestClient, team: Any, req
     # The workflow moved the requirement from intake to AI analysis (and only that far).
     moved = db_client.get(base, headers=BA).json()
     assert (moved["stage"], moved["status"]) == ("ai_analysis", req["status"])
-    assert view["run"]["prompt_version"] == "analyst-v5"
+    assert view["run"]["prompt_version"] == "analyst-v6"
     assert view["run"]["sources"] == 1  # the submission; no documents uploaded
     assert "does not yet define" in view["run"]["summary"]
     assert view["profile"]["type"] == "Payment / payroll workflow"

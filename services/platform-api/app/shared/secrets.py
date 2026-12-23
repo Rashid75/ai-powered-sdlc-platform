@@ -87,3 +87,14 @@ def resolve_for(ref: str | None, url: str | None) -> str:
     if not value:
         raise BusinessRuleError(f"Secret APP_SECRET_{ref} is not configured on the server")
     return value
+
+
+def resolve_local(ref: str) -> str:
+    """A secret used only inside this process and never sent anywhere (e.g. a private key that
+    signs tokens). Secrets that travel over the network use resolve_for and its host allow-list."""
+    if not valid_ref(ref):
+        raise BusinessRuleError("The integration has no valid secret reference")
+    value = _env(f"APP_SECRET_{ref}")
+    if not value:
+        raise BusinessRuleError(f"Secret APP_SECRET_{ref} is not configured on the server")
+    return value

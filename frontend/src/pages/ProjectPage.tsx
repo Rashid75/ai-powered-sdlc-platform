@@ -24,6 +24,7 @@ import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
 
 import { usePageCrumbs } from '../app/layout/crumbs';
 import { MembersSection } from '../features/projects/MembersSection';
+import { SourceCode } from '../features/codeSources/SourceCode';
 import { CurrentSystem } from '../features/projects/CurrentSystem';
 import { DeleteProjectButton } from '../features/projects/ProjectDeletion';
 import { DeletedRequirements } from '../features/requirements/RequirementDeletion';
@@ -209,7 +210,12 @@ function ProjectView() {
             </Tabs>
           </Box>
           {tab === 'requirements' && <Requirements key={projectId} projectId={projectId} canManage={can('project.manage')} />}
-          {tab === 'current-system' && <CurrentSystem projectId={p.id} canEdit={can('requirement.edit')} canManage={can('project.manage')} />}
+          {tab === 'current-system' && (
+            <Stack spacing={3}>
+              <CurrentSystem projectId={p.id} canEdit={can('requirement.edit')} canManage={can('project.manage')} />
+              <SourceCode projectId={p.id} canManage={can('project.manage')} />
+            </Stack>
+          )}
           {tab === 'members' && <MembersSection projectId={p.id} canManage={can('project.manage')} />}
         </Stack>
       )}

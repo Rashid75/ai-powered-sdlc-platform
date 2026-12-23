@@ -293,7 +293,10 @@ export interface AnalysisView {
   }[];
   questions: { drafts: number; mandatory: number; optional: number; sections: string[] };
   /** What the latest run checked the requirement against, and answers confirmed since. */
-  grounding?: { requirements_checked: number; documents_checked: number; passages: number; new_answers: number } | null;
+  grounding?: {
+    requirements_checked: number; documents_checked: number; passages: number; new_answers: number;
+    code_repositories?: number; code_passages?: number;
+  } | null;
 }
 
 /** A source an existing-system finding is based on: another requirement, its item or document. */
@@ -303,8 +306,13 @@ export interface Citation {
   requirement_id: Uuid | null;
   requirement_key: string | null;
   title: string;
-  status: 'approved' | 'in_progress' | 'documentation' | string;
+  status: 'approved' | 'in_progress' | 'documentation' | 'code' | string;
   document_id?: Uuid | null;
+  /** Set for code citations: an entry of the code index (file and line at a commit). */
+  repository_id?: Uuid | null;
+  path?: string | null;
+  line?: number | null;
+  commit_sha?: string | null;
 }
 
 /** What stands between the generated specification and sign-off (Generate screen). */
@@ -358,6 +366,113 @@ export interface DocumentInfo {
   rejected?: number;
   requirement_id?: Uuid | null;
   created_at: string;
+}
+
+export interface CodeSnapshot {
+  id: Uuid;
+  repository_id: Uuid;
+  commit_sha: string;
+  commit_date: string | null;
+  ref: string;
+  mode: 'full' | 'incremental';
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  file_count: number;
+  total_bytes: number;
+  skipped: Record<string, number>;
+  redactions: Record<string, number>;
+  languages: Record<string, number>;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  superseded_at: string | null;
+  /** Incremental analyses: the earlier analysis compared with, and what was read or reused. */
+  base_snapshot_id: Uuid | null;
+  changed_files: number;
+  reused_files: number;
+  deleted_files: number;
+  /** Counts of the code index: route, entity, rule, class, function, dependency. */
+  index_stats: Record<string, number>;
+  /** Set when retention removed this analysis's file details (the record stays). */
+  details_purged_at: string | null;
+  created_at: string;
+  created_by: Uuid;
+  created_by_name: string | null;
+}
+
+export interface CodeSymbol {
+  path: string;
+  line: number;
+  kind: 'class' | 'function' | 'route' | 'entity' | 'rule';
+  name: string;
+  detail: string | null;
+  language: string;
+}
+
+export interface CodeDependency {
+  manifest_path: string;
+  ecosystem: string;
+  name: string;
+  version: string | null;
+}
+
+export interface CodeRepository {
+  id: Uuid;
+  project_id: Uuid;
+  provider: 'github';
+  github_id: number;
+  owner: string;
+  name: string;
+  full_name: string;
+  visibility: 'public' | 'private';
+  /** Always 'app' for new connections; 'pat' and 'public' only on older, revoked ones. */
+  auth_method: 'app' | 'pat' | 'public';
+  installation_id: number | null;
+  default_branch: string;
+  tracked_branch: string;
+  status: 'connected' | 'access_revoked' | 'disconnected';
+  latest_commit_sha: string | null;
+  last_checked_at: string | null;
+  disconnected_at: string | null;
+  created_at: string;
+  created_by: Uuid;
+  created_by_name: string | null;
+  current_snapshot: CodeSnapshot | null;
+  latest_snapshot: CodeSnapshot | null;
+  /** The tracked branch has new commits since the current analysis. */
+  stale: boolean;
+}
+
+export interface CodeFile {
+  id: Uuid;
+  path: string;
+  language: string;
+  size_bytes: number;
+  blob_sha: string;
+  redactions: number;
+}
+
+export interface GitHubStatus {
+  api_host: string;
+  web_host: string;
+  /** Connections (through the GitHub App, the only way) are possible. */
+  app_configured: boolean;
+}
+
+export interface GitHubInstallation {
+  id: Uuid;
+  installation_id: number;
+  account_login: string;
+  account_type: string;
+  repository_selection: string;
+  status: string;
+  created_at: string;
+}
+
+export interface InstallationRepository {
+  github_id: number;
+  full_name: string;
+  visibility: 'public' | 'private';
+  default_branch: string;
 }
 
 export interface Statement {

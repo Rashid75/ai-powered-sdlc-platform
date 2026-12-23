@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.modules.code_sources import contracts as code_sources
 from app.modules.documents import contracts as documents
 from app.modules.policies import contracts as policies
 from app.modules.projects import contracts as projects
@@ -105,6 +106,18 @@ def read_project_knowledge(session: Session, rid: UUID) -> dict[str, Any]:
     }
 
 
+def read_code_index(session: Session, rid: UUID) -> dict[str, Any]:
+    """The parts of the project's code index most relevant to this requirement: names of routes,
+    entities, business-rule constants, classes and functions, each with repository, file, line and
+    commit. References only, never code, and only from this requirement's own project."""
+    r = requirements.load_requirement(session, rid)
+    text = " ".join(
+        [r.title, r.description, r.business_objective or ""]
+        + [f"{i['title']} {i['body']}" for i in read_items(session, rid)]
+    )
+    return code_sources.code_knowledge(session, r.project_id, text)
+
+
 def read_project_classification(session: Session, rid: UUID) -> str:
     r = requirements.load_requirement(session, rid)
     project = projects.get_project(session, r.project_id)
@@ -123,6 +136,7 @@ TOOLS: dict[str, Tool] = {
     "read_decisions": read_decisions,
     "read_trace_links": read_trace_links,
     "read_project_knowledge": read_project_knowledge,
+    "read_code_index": read_code_index,
 }
 
 

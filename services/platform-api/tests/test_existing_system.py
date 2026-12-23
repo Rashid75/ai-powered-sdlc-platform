@@ -69,6 +69,8 @@ def test_analyst_flags_a_duplicate_and_an_open_decision_with_sources(
         "documents_checked": 0,
         "passages": view["grounding"]["passages"],
         "new_answers": 0,
+        "code_repositories": 0,
+        "code_passages": 0,
     }
     assert view["grounding"]["passages"] >= 1
     duplicate = next(f for f in view["findings"] if f["kind"] == "duplicate")
