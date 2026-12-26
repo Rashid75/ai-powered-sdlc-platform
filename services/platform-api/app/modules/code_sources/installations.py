@@ -99,7 +99,9 @@ def link(
     if not ids:
         raise NotFoundError(
             f"The platform's GitHub App is not installed anywhere your GitHub account "
-            f"({verified.login}) can use. Install it on GitHub first."
+            f"({verified.login}) can use. Install it on GitHub first.",
+            # Shown to the person, who may be signed in to GitHub with the wrong account.
+            details={"github_login": verified.login},
         )
     with app_factory(settings) as app:
         return [_link_one(session, actor, project_id, app, i, verified) for i in ids]

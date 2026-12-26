@@ -636,6 +636,7 @@ def test_an_existing_installation_is_linked_by_signing_in_without_changing_githu
     r = _link(db_client, team, installation_id=None)
     assert r.status_code == 404
     assert "Install it on GitHub first" in r.json()["error"]["message"]
+    assert r.json()["error"]["details"] == {"github_login": "priya-gh"}
 
     MINE[:] = [7, 9]
     r = _link(db_client, team, installation_id=None)

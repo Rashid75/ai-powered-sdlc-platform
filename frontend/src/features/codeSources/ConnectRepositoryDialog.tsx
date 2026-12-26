@@ -72,6 +72,12 @@ function InstallationPicker({ projectId, installations, value, onChange, onChang
   );
 }
 
+/** The GitHub account that signed in, from the server's "not installed" answer. */
+function gitHubLogin(err: ApiError): string | undefined {
+  const details = err.details as { github_login?: unknown } | null | undefined;
+  return typeof details?.github_login === 'string' && details.github_login !== '?' ? details.github_login : undefined;
+}
+
 /** Connect a GitHub repository to the project and run its first analysis, through the
  * platform's GitHub App (the only way). The browser never holds a platform credential, and no
  * code is stored. */
@@ -93,6 +99,7 @@ export function ConnectRepositoryDialog({ open, projectId, onClose, onConnected 
   const [authorised, setAuthorised] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [needsInstall, setNeedsInstall] = useState(false);
+  const [signedInAs, setSignedInAs] = useState<string>();
   const [done, setDone] = useState<CodeRepository>();
   const abort = useRef<AbortController>(undefined);
   /** Counts closes of the dialog, so a step can tell it was cancelled by closing. */
@@ -148,8 +155,10 @@ export function ConnectRepositoryDialog({ open, projectId, onClose, onConnected 
     try {
       linked(await endpoints.linkGitHubInstallation(projectId, { code: result.code, state: result.state }));
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) setNeedsInstall(true);
-      else throw err;
+      if (err instanceof ApiError && err.status === 404) {
+        setSignedInAs(gitHubLogin(err));
+        setNeedsInstall(true);
+      } else throw err;
     }
   });
   /** Install the App on a GitHub account (and choose its repositories) on GitHub. */
@@ -203,12 +212,18 @@ export function ConnectRepositoryDialog({ open, projectId, onClose, onConnected 
                 <InstallationPicker projectId={projectId} installations={installations} value={installationId}
                   onChange={setInstallation} onChanged={() => { setInstallation(undefined); setLinkTick((t) => t + 1); }}
                   disabled={action.busy} />
-                {needsInstall && (
+                {needsInstall && (signedInAs ? (
+                  <Alert severity="warning">
+                    You signed in to GitHub as <strong>{signedInAs}</strong>, and the platform's GitHub App is not installed
+                    on any account it can use. If that is the wrong account, switch account on github.com and press Connect
+                    GitHub again. If it is the right one, install the App and choose the repositories it may read.
+                  </Alert>
+                ) : (
                   <Alert severity="info">
                     The platform's GitHub App is not installed on any GitHub account you can use yet. Install it on
                     GitHub and choose the repositories it may read.
                   </Alert>
-                )}
+                ))}
                 <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
                   <Button variant={needsInstall ? 'text' : 'outlined'} startIcon={<GitHub />} onClick={linkExisting}
                     disabled={action.busy}>

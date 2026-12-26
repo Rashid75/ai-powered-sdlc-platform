@@ -148,7 +148,7 @@ describe('Source code section (GitHub only)', () => {
     vi.spyOn(endpoints, 'signInToLinkGitHub').mockResolvedValue({ url: 'https://github.com/login/oauth/authorize?state=s1', state: 's1' });
     vi.spyOn(endpoints, 'startGitHubInstallation').mockResolvedValue({ url: 'https://github.com/apps/x/installations/new?state=s2', state: 's2' });
     const link = vi.spyOn(endpoints, 'linkGitHubInstallation')
-      .mockRejectedValueOnce(new ApiError(404, 'not_found', 'Install it on GitHub first.', null, null))
+      .mockRejectedValueOnce(new ApiError(404, 'not_found', 'Install it on GitHub first.', { github_login: 'other-account' }, null))
       .mockImplementationOnce(() => {
         installations.mockResolvedValue([INSTALLATION]);
         return Promise.resolve([INSTALLATION]);
@@ -166,7 +166,9 @@ describe('Source code section (GitHub only)', () => {
       origin: window.location.origin,
       data: { type: 'github-user-check', code: 'c1', state: 's1', installation_id: null, error: null, setup_action: null },
     }));
-    expect(await within(dialog).findByText(/not installed on any GitHub account you can use yet/)).toBeInTheDocument();
+    // The account that signed in is named, in case it is the wrong one.
+    expect(await within(dialog).findByText('other-account')).toBeInTheDocument();
+    expect(within(dialog).getByText(/switch account on github.com/)).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Install on GitHub' }));
     await waitFor(() => expect(open).toHaveBeenLastCalledWith('https://github.com/apps/x/installations/new?state=s2', expect.anything(), expect.anything()));
@@ -175,7 +177,7 @@ describe('Source code section (GitHub only)', () => {
       data: { type: 'github-user-check', code: 'c2', state: 's2', installation_id: '7', error: null, setup_action: 'install' },
     }));
     await waitFor(() => expect(link).toHaveBeenLastCalledWith('p1', { installation_id: 7, code: 'c2', state: 's2' }));
-    await waitFor(() => expect(within(dialog).queryByText(/not installed on any GitHub account/)).not.toBeInTheDocument());
+    await waitFor(() => expect(within(dialog).queryByText('other-account')).not.toBeInTheDocument());
     expect(await within(dialog).findByRole('button', { name: 'Install on another account' })).toBeInTheDocument();
     open.mockRestore();
   });
