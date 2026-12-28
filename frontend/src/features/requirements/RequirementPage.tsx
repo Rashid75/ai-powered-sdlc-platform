@@ -7,6 +7,7 @@ import { useParams, useSearchParams } from 'react-router';
 import { usePageCrumbs } from '../../app/layout/crumbs';
 import { endpoints } from '../../shared/api/endpoints';
 import { useApi } from '../../shared/api/useApi';
+import { tasksChanged } from '../../shared/api/useTasks';
 import type { Requirement } from '../../shared/api/types';
 import { Loadable } from '../../shared/ui/common';
 import { humanize } from '../../shared/ui/format';
@@ -14,6 +15,8 @@ import { RequireUser } from '../session/RequireUser';
 import { useSession } from '../session/useSession';
 import { AnalysisScreen } from './AnalysisScreen';
 import { ReviewDocument } from './ReviewDocument';
+import { reviewerProblem } from './reviewerCheck';
+import { ReviewerWarning } from './ReviewerWarning';
 import {
   lockedByElicitation, lockedByProgress, MORE_VIEWS, STAGE_LABELS, STAGE_VIEW, STAGES, unconfirmedCount, VIEW_ALIASES, viewStage,
   type TabProps,
@@ -30,7 +33,6 @@ import { ValidateScreen } from './stages/ValidateScreen';
 import { AgentsTab } from './tabs/AgentsTab';
 import { ItemsTab } from './tabs/ItemsTab';
 import { SourceDocumentsTab } from './tabs/SourceDocumentsTab';
-import { TraceTab } from './tabs/TraceTab';
 import { VersionsTab } from './tabs/VersionsTab';
 import { Lifecycle, RequirementHeader, StageHeader } from './WorkspaceHeader';
 
@@ -49,8 +51,10 @@ const SCREENS: Record<string, (p: TabProps) => React.ReactNode> = {
   items: ItemsTab,
   ai: AgentsTab,
   versions: VersionsTab,
-  trace: TraceTab,
 };
+
+/** The stages where a missing reviewer can still be fixed before it stops anyone. */
+const REVIEWER_VIEWS = ['stakeholders', 'discovery', 'consolidate', 'generate', 'approve'];
 
 function Workspace() {
   const { requirementId = '' } = useParams();
@@ -58,7 +62,7 @@ function Workspace() {
   const [params, setParams] = useSearchParams();
   const [tick, setTick] = useState(0);
   const state = useApi(() => endpoints.requirement(requirementId), `${requirementId}|${devUser}|${tick}`);
-  const onChanged = () => setTick((t) => t + 1);
+  const onChanged = () => { setTick((t) => t + 1); tasksChanged(); };
   const projectId = state.data?.project_id;
   const perms = useApi(
     () => (projectId ? endpoints.projectPermissions(projectId) : Promise.resolve<string[]>([])),
@@ -88,6 +92,16 @@ function Workspace() {
     return { askedStage, locked, why, blocked, view, stage, label: label ?? '' };
   };
   const resolved = state.data ? resolve(state.data) : undefined;
+  const checkReviewers = Boolean(state.data && resolved && REVIEWER_VIEWS.includes(resolved.view)
+    && !state.data.is_locked && !['in_review', 'approved', 'rejected'].includes(state.data.status));
+  // Loaded on its own: if it fails, the page works without the warning.
+  const involved = useApi(
+    () => (checkReviewers && projectId
+      ? Promise.all([endpoints.stakeholders(requirementId), endpoints.members(projectId)])
+      : Promise.resolve(null)),
+    `${requirementId}|${projectId ?? ''}|${devUser}|${tick}|${qtick}|${checkReviewers}`,
+  );
+  const problem = checkReviewers && state.data && involved.data ? reviewerProblem(state.data, ...involved.data) : null;
   usePageCrumbs(state.data && resolved
     ? [{ label: state.data.key, to: `/requirements/${state.data.id}` }, { label: resolved.label }]
     : null);
@@ -101,7 +115,8 @@ function Workspace() {
         const next = stage ? STAGES[STAGES.indexOf(stage) + 1] : undefined;
         return (
           <Stack spacing={3}>
-            <RequirementHeader req={req} onOpen={open} canDelete={can('project.manage')} />
+            <RequirementHeader req={req} onOpen={open} canDelete={can('project.manage')}
+              onChanged={can('requirement.edit') && !req.is_locked && !['in_review', 'approved', 'rejected'].includes(req.status) ? onChanged : undefined} />
             <Lifecycle req={req} viewing={stage} locked={locked} why={why}
               onPick={(s) => open(STAGE_VIEW[s] ?? 'intake')} />
             {req.status === 'rejected' && <RejectedBanner reqId={req.id} />}
@@ -114,8 +129,9 @@ function Workspace() {
               <StageHeader req={req} stage={stage} nextOpen={next !== undefined && !locked(next)}
                 onNext={(s) => open(STAGE_VIEW[s] ?? 'intake')} />
             )}
+            {problem && <ReviewerWarning req={req} problem={problem} can={can} onFixed={onChanged} />}
             <Box key={`${view}|${tick}`}>
-              <Screen req={req} onChanged={onChanged} can={can} onQuestionsChanged={() => setQtick((t) => t + 1)} />
+              <Screen req={req} onChanged={onChanged} can={can} noReviewer={problem?.noReviewer} onQuestionsChanged={() => { setQtick((t) => t + 1); tasksChanged(); }} />
             </Box>
           </Stack>
         );

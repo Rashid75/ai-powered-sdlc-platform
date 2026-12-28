@@ -85,11 +85,24 @@ export interface Requirement {
   owner_id: Uuid;
   owner_name: string | null;
   current_version_label: string;
+  /** The approved baseline, also while a change to it is being drafted. */
+  baseline_version_id?: Uuid | null;
   is_locked: boolean;
   completeness: number;
   open_questions?: number;
   item_counts?: Record<string, number>;
   updated_at: string;
+}
+
+export type ExportFormat = 'docx' | 'xlsx' | 'pdf' | 'markdown' | 'json';
+export type ExportSection = 'answers' | 'decisions' | 'approvals' | 'quality' | 'changes';
+export interface ExportRequest {
+  format: ExportFormat;
+  requirement_ids: Uuid[];
+  /** "current", "baseline" (the latest approved version), or a label for a single requirement. */
+  version: string;
+  sections: ExportSection[];
+  include_ai_suggestions: boolean;
 }
 
 export interface RequirementList extends Page<Requirement> {
@@ -343,17 +356,6 @@ export interface Version {
   created_at: string;
 }
 
-export interface TraceRow {
-  requirement_key: string;
-  story_key: string | null;
-  story_title: string | null;
-  criterion_key: string | null;
-  criterion_title: string | null;
-  tests: string[];
-  external_issues: string[];
-  gap: string | null;
-}
-
 export interface DocumentInfo {
   id: Uuid;
   filename: string;
@@ -572,6 +574,10 @@ export interface Task {
   requirement_title: string;
   link: string;
   due_date: string | null;
+  /** For a task about one question: its key, who answered it and when. */
+  question_key?: string | null;
+  answered_by?: string | null;
+  answered_at?: string | null;
 }
 
 export interface Dashboard {
@@ -656,7 +662,7 @@ export interface Handoff {
 export interface AIProvider {
   id: Uuid;
   name: string;
-  kind: 'local_heuristic' | 'anthropic' | 'openai_compatible';
+  kind: 'gemini' | 'anthropic' | 'openai' | 'openai_compatible';
   base_url: string | null;
   /** Name only: the server reads the key from APP_SECRET_<secret_ref>. The key never reaches the browser. */
   secret_ref: string | null;
@@ -672,12 +678,16 @@ export interface AIProvider {
   target_host: string | null;
   allowed_hosts: string[];
   host_allowed: boolean;
+  /** The last connection test; null when never tested. */
+  tested_at: string | null;
+  test_ok: boolean | null;
+  test_message: string | null;
 }
 
 /** A risky AI setting change waiting for a second administrator (four-eyes). */
 export interface AIChangeRequest {
   id: Uuid;
-  action: 'enable_provider' | 'route_task' | 'enable_fallback';
+  action: 'enable_provider' | 'route_task' | 'set_fallback' | 'enable_fallback';
   target_id: Uuid;
   payload: Record<string, unknown>;
   summary: string;
@@ -698,27 +708,60 @@ export interface AIModel {
   display_name: string;
   effort: string | null;
   max_output_tokens: number;
-  input_cost_per_mtok: string;
-  output_cost_per_mtok: string;
+  max_input_tokens: number | null;
+  capabilities: ('structured_output' | 'temperature')[];
+  /** USD per million tokens; null when nobody entered a price. */
+  input_cost_per_mtok: string | null;
+  output_cost_per_mtok: string | null;
   allow_refusal_fallback: boolean;
   is_enabled: boolean;
 }
 
-export interface AIRoute {
-  task: string;
-  model_pk: Uuid;
-  model_name: string;
-  provider_name: string;
-  provider_kind: string;
-  max_classification: string;
-  is_enabled: boolean;
+export interface AITaskSettings {
+  model_pk: Uuid | null;
+  fallback_model_pk: Uuid | null;
+  temperature: string | null;
+  max_output_tokens: number | null;
+  timeout_seconds: number;
+  retry_count: number;
+  is_active: boolean;
 }
 
+/** One kind of AI work and the model that does it. */
+export interface AITask extends AITaskSettings {
+  key: string;
+  name: string;
+  description: string;
+  /** What it covers; empty when nothing in the platform uses it yet. */
+  steps: string[];
+}
+
+export interface AIUsageRow {
+  task: string;
+  step: string;
+  provider_name: string;
+  provider_kind: string;
+  model_id: string;
+  calls: number;
+  succeeded: number;
+  failed: number;
+  fallback_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  /** Known costs only; `unpriced_calls` ran on a model without a price. */
+  cost_usd: string;
+  unpriced_calls: number;
+  avg_latency_ms: number | null;
+}
+
+/** This month. An execution is one request, however many attempts it took. */
 export interface AIUsage {
   month_tokens: number;
   monthly_token_limit: number | null;
-  rows: {
-    task: string; provider_kind: string; model_id: string; calls: number; input_tokens: number;
-    output_tokens: number; cost_usd: string; blocked_or_failed: number;
-  }[];
+  executions: number;
+  succeeded: number;
+  failed: number;
+  used_fallback: number;
+  avg_duration_ms: number | null;
+  rows: AIUsageRow[];
 }

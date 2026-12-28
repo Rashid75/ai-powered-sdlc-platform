@@ -8,11 +8,13 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -28,7 +30,7 @@ class Provider(AuditedEntity, Base):
     __tablename__ = "providers"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('local_heuristic', 'anthropic', 'openai_compatible')", name="kind"
+            "kind IN ('anthropic', 'openai', 'gemini', 'openai_compatible')", name="kind"
         ),
         CheckConstraint(f"max_classification IN {CLASSIFICATIONS}", name="max_classification"),
         {"schema": SCHEMA},
@@ -45,6 +47,10 @@ class Provider(AuditedEntity, Base):
     inference_geo: Mapped[str | None] = mapped_column(String(20))
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     notes: Mapped[str | None] = mapped_column(Text)
+    # Result of the last connection test an administrator ran.
+    tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    test_ok: Mapped[bool | None] = mapped_column(Boolean)
+    test_message: Mapped[str | None] = mapped_column(Text)
 
 
 class AIModel(AuditedEntity, Base):
@@ -58,12 +64,14 @@ class AIModel(AuditedEntity, Base):
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
     effort: Mapped[str | None] = mapped_column(String(10))
     max_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="16000")
-    input_cost_per_mtok: Mapped[Decimal] = mapped_column(
-        Numeric(10, 4), nullable=False, server_default="0"
+    max_input_tokens: Mapped[int | None] = mapped_column(Integer)
+    # See schemas.Capability.
+    capabilities: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, server_default='["structured_output"]'
     )
-    output_cost_per_mtok: Mapped[Decimal] = mapped_column(
-        Numeric(10, 4), nullable=False, server_default="0"
-    )
+    # NULL: nobody entered a price, so costs are reported as unknown rather than zero.
+    input_cost_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    output_cost_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
     # Server-side refusal fallback may route a request to another model of the same provider.
     # Off by default: the fallback model must also be approved by the model governance owner.
     allow_refusal_fallback: Mapped[bool] = mapped_column(
@@ -73,33 +81,58 @@ class AIModel(AuditedEntity, Base):
 
 
 class TaskRoute(AuditedEntity, Base):
+    """How one AI task (see tasks.py) runs: its model, optional fallback and limits."""
+
     __tablename__ = "task_routes"
     __table_args__ = ({"schema": SCHEMA},)
 
     task: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
-    model_pk: Mapped[UUID] = mapped_column(
-        ForeignKey(f"{SCHEMA}.models.id", ondelete="RESTRICT"), nullable=False
+    model_pk: Mapped[UUID | None] = mapped_column(
+        ForeignKey(f"{SCHEMA}.models.id", ondelete="RESTRICT")
     )
+    fallback_model_pk: Mapped[UUID | None] = mapped_column(
+        ForeignKey(f"{SCHEMA}.models.id", ondelete="RESTRICT")
+    )
+    temperature: Mapped[Decimal | None] = mapped_column(Numeric(3, 2))
+    # NULL: the model's own limit. It can only lower that limit.
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer)
+    # For one attempt; the deployment's ceilings still apply.
+    timeout_seconds: Mapped[int] = mapped_column(Integer, nullable=False, server_default="60")
+    # Extra tries on the main model after a temporary failure. The fallback gets one try.
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
 
 
 class UsageRecord(UUIDPrimaryKey, Timestamps, Base):
-    """One model call. Never stores prompts or outputs (those live with the agent run)."""
+    """One attempt at a model call: the AI execution log. Attempts of one request share an
+    ``execution_id``. Never stores prompts or outputs (those live with the agent run)."""
 
     __tablename__ = "usage"
     __table_args__ = (
         CheckConstraint("status IN ('ok', 'error', 'refused', 'blocked')", name="status"),
+        Index("ix_ai_providers_usage_created_at", "created_at"),
         {"schema": SCHEMA},
     )
 
     agent_run_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), index=True)
     project_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), index=True)
+    execution_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=False, index=True, server_default=text("uuidv7()")
+    )
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    is_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     task: Mapped[str] = mapped_column(String(40), nullable=False)
+    step: Mapped[str] = mapped_column(String(40), nullable=False)
+    agent_key: Mapped[str | None] = mapped_column(String(40))
+    # Kept as plain values: the log outlives a deleted provider or model.
+    provider_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    provider_name: Mapped[str] = mapped_column(String(100), nullable=False)
     provider_kind: Mapped[str] = mapped_column(String(20), nullable=False)
     model_id: Mapped[str] = mapped_column(String(100), nullable=False)
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
-    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), nullable=False, server_default="0")
+    # NULL: tokens were used but the model has no price.
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     status: Mapped[str] = mapped_column(String(10), nullable=False)
     error_code: Mapped[str | None] = mapped_column(String(60))
@@ -126,7 +159,8 @@ class ChangeRequest(AuditedEntity, Base):
     __tablename__ = "change_requests"
     __table_args__ = (
         CheckConstraint(
-            "action IN ('enable_provider', 'route_task', 'enable_fallback')", name="action"
+            "action IN ('enable_provider', 'route_task', 'set_fallback', 'enable_fallback')",
+            name="action",
         ),
         CheckConstraint(
             "status IN ('pending', 'approved', 'rejected', 'cancelled')", name="status"

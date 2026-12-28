@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -216,26 +216,21 @@ def _extract(
         doc.page_count = pages
         project = projects.get_project(session, doc.project_id)
         text = "\n".join(f"[p{b.page or '-'}][{b.section or '-'}] {b.text}" for b in found)
-        result = ai.generate(
+        result = ai.execute(
             session,
             settings,
             actor,
-            task="document_extraction",
+            task_key="requirement_analysis",
+            step="document_extraction",
             project_id=doc.project_id,
             classification=project.data_classification if project else "restricted",
             system=SYSTEM,
             prompt=f"<context>\n{text}\n</context>",
-            schema=ExtractionOutput.model_json_schema(),
-            heuristic=lambda: {"statements": extract.statements(found)},
-            agent_run_id=None,
+            output_model=ExtractionOutput,
         )
         rows = ExtractionOutput.model_validate(result.output).statements
     except AppError as exc:
         doc.status, doc.error = "failed", exc.message
-        session.flush()
-        return
-    except ValidationError:
-        doc.status, doc.error = "failed", "The AI returned an answer in the wrong format"
         session.flush()
         return
     allowed = {

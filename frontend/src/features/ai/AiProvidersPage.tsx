@@ -32,7 +32,8 @@ import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { endpoints } from '../../shared/api/endpoints';
-import type { AIChangeRequest, AIModel, AIProvider, AIRoute } from '../../shared/api/types';
+import { ApiError } from '../../shared/api/errors';
+import type { AIChangeRequest, AIModel, AIProvider, AITask, AIUsageRow } from '../../shared/api/types';
 import { useApi } from '../../shared/api/useApi';
 import { ActionError, Empty, Loadable, PanelHeader, StatusChip } from '../../shared/ui/common';
 import { timeAgo } from '../../shared/ui/dates';
@@ -43,26 +44,29 @@ import { useSession } from '../session/useSession';
 
 const muted = { color: 'text.secondary' } as const;
 
-const TASKS: [string, string][] = [
-  ['requirement_analysis', 'AI analysis: gaps, ambiguities, risks and questions'],
-  ['answer_synthesis', 'Final answer: combine answers, replies and discussion into a draft'],
-  ['answer_assist', 'Answer help: draft an assignee\'s answer from their notes'],
-  ['answer_check', 'Answer check: contradictions and undecided points'],
-  ['requirement_generation', 'Generate: user stories, NFRs, rules and edge cases'],
-  ['quality_check', 'Quality check: completeness, clarity and testability'],
-  ['document_extraction', 'Documents: read uploaded files'],
-];
 const KINDS: [AIProvider['kind'], string][] = [
-  ['anthropic', 'Anthropic (Claude)'],
+  ['gemini', 'Google Gemini'],
+  ['anthropic', 'Anthropic Claude'],
+  ['openai', 'OpenAI'],
   ['openai_compatible', 'In-region gateway (chat-completions API)'],
-  ['local_heuristic', 'Local rules engine (offline)'],
 ];
 const LEVELS = ['internal', 'confidential', 'restricted'] as const;
-const LOCAL = 'local_heuristic';
+/** The key's usual name, so nobody has to invent one. */
+const SECRET: Partial<Record<AIProvider['kind'], string>> = { gemini: 'AI_GEMINI', anthropic: 'AI_CLAUDE', openai: 'AI_OPENAI' };
+const HOST: Partial<Record<AIProvider['kind'], string>> = {
+  gemini: 'generativelanguage.googleapis.com', anthropic: 'api.anthropic.com', openai: 'api.openai.com',
+};
 /** Lines the first and last column up with the card's title bar. */
 const edge = { '& th:first-of-type, & td:first-of-type': { pl: 2.5 }, '& th:last-of-type, & td:last-of-type': { pr: 2.5 } } as const;
 
 const kindLabel = (kind: string) => KINDS.find(([k]) => k === kind)?.[1] ?? humanize(kind);
+
+/** 409: tasks still use it, and the administrator may switch it off anyway. */
+const tasksInUse = (error: unknown): string[] | null => {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const d = error.details as { tasks?: string[]; can_confirm?: boolean } | null;
+  return d?.can_confirm && d.tasks ? d.tasks : null;
+};
 
 /** A change that waits for a second administrator comes back as a change request (HTTP 202). */
 const isRequest = (r: unknown): r is AIChangeRequest =>
@@ -82,9 +86,9 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider?: AIProvider;
   const guarded = (f: ProviderForm) => [f.base_url, f.secret_ref, f.max_classification].join('|');
   const [f, setF] = useState<ProviderForm>({
     name: provider?.name ?? '',
-    kind: provider?.kind ?? 'openai_compatible',
+    kind: provider?.kind ?? 'gemini',
     base_url: provider?.base_url ?? '',
-    secret_ref: provider?.secret_ref ?? '',
+    secret_ref: provider?.secret_ref ?? 'AI_GEMINI',
     data_residency: provider?.data_residency ?? '',
     max_classification: provider?.max_classification ?? 'internal',
     classification_justification: provider?.classification_justification ?? '',
@@ -93,19 +97,18 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider?: AIProvider;
   });
   const action = useAction();
   const set = (k: keyof ProviderForm) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  const external = f.kind !== LOCAL;
-  const needsReason = external && f.max_classification !== 'internal';
+  const needsReason = f.max_classification !== 'internal';
   const body = {
     name: f.name,
     base_url: f.kind === 'openai_compatible' ? f.base_url || null : null,
-    secret_ref: external ? f.secret_ref || null : null,
+    secret_ref: f.secret_ref || null,
     data_residency: f.data_residency,
     max_classification: f.max_classification,
     classification_justification: f.classification_justification || null,
     inference_geo: f.kind === 'anthropic' ? f.inference_geo || null : null,
     notes: f.notes || null,
   };
-  const refOk = !external || /^AI_[A-Z0-9_]{1,36}$/.test(f.secret_ref);
+  const refOk = /^AI_[A-Z0-9_]{1,36}$/.test(f.secret_ref);
   const urlOk = f.kind !== 'openai_compatible' || /^https:\/\/[^/@:?#\s]+(\/[^?#\s]*)?$/.test(f.base_url);
   const ready = f.name.trim().length >= 2 && f.data_residency.trim().length >= 2 && refOk && urlOk
     && (!needsReason || f.classification_justification.trim());
@@ -119,7 +122,13 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider?: AIProvider;
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <TextField label="Name" value={f.name} onChange={set('name')} placeholder="e.g. Claude via KSA gateway" />
-          <TextField select label="Type" value={f.kind} onChange={set('kind')} disabled={Boolean(provider)}>
+          <TextField select label="Type" value={f.kind} disabled={Boolean(provider)}
+            onChange={(e) => {
+              const kind = e.target.value as AIProvider['kind'];
+              // Follow the type until someone types a name of their own.
+              const own = f.secret_ref !== (SECRET[f.kind] ?? '');
+              setF({ ...f, kind, secret_ref: own ? f.secret_ref : SECRET[kind] ?? '' });
+            }}>
             {KINDS.map(([k, label]) => <MenuItem key={k} value={k}>{label}</MenuItem>)}
           </TextField>
           {f.kind === 'openai_compatible' && (
@@ -127,14 +136,12 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider?: AIProvider;
               error={Boolean(f.base_url) && !urlOk}
               helperText={`https on the standard port, no user name or password in the address. The server sends the key only to hosts listed in APP_SECRET_HOSTS_${f.secret_ref || 'AI_<NAME>'}. Prefer a gateway hosted in KSA, UAE or Bahrain.`} />
           )}
-          {external && (
-            <TextField label="Secret name" value={f.secret_ref}
-              onChange={(e) => setF({ ...f, secret_ref: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })}
-              error={Boolean(f.secret_ref) && !refOk}
-              helperText={`Starts with AI_. The API key is never entered here: the server reads it from APP_SECRET_${f.secret_ref || 'AI_<NAME>'}, filled by your secrets manager.`} />
-          )}
-          {f.kind === 'anthropic' && (
-            <Alert severity="info">Calls always go to api.anthropic.com. Allow that host in APP_SECRET_HOSTS_{f.secret_ref || 'AI_<NAME>'}.</Alert>
+          <TextField label="Secret name" value={f.secret_ref}
+            onChange={(e) => setF({ ...f, secret_ref: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '_') })}
+            error={Boolean(f.secret_ref) && !refOk}
+            helperText={`Starts with AI_. The API key is never entered here: the server reads it from APP_SECRET_${f.secret_ref || 'AI_<NAME>'}, filled by your secrets manager.`} />
+          {HOST[f.kind] && (
+            <Alert severity="info">Calls always go to {HOST[f.kind]}. Allow that host in APP_SECRET_HOSTS_{f.secret_ref || 'AI_<NAME>'}.</Alert>
           )}
           {f.kind === 'anthropic' && (
             <TextField label="Inference region (optional)" value={f.inference_geo} onChange={set('inference_geo')}
@@ -149,13 +156,13 @@ function ProviderDialog({ provider, onClose, onSaved }: { provider?: AIProvider;
           {needsReason && (
             <TextField label="Approval reference" value={f.classification_justification} onChange={set('classification_justification')}
               multiline minRows={2} required
-              helperText="Required above Internal for a provider outside the platform: DPIA, data-residency or cross-border approval reference." />
+              helperText="Required above Internal: DPIA, data-residency or cross-border approval reference." />
           )}
           <TextField label="Notes (optional)" value={f.notes} onChange={set('notes')} />
-          {!provider && external && (
+          {!provider && (
             <Alert severity="info">The provider is added switched off. Switching it on needs a second administrator’s approval.</Alert>
           )}
-          {provider?.is_enabled && provider.kind !== LOCAL && guarded(f) !== guarded({ ...f, base_url: provider.base_url ?? '', secret_ref: provider.secret_ref ?? '', max_classification: provider.max_classification }) && (
+          {provider?.is_enabled && guarded(f) !== guarded({ ...f, base_url: provider.base_url ?? '', secret_ref: provider.secret_ref ?? '', max_classification: provider.max_classification }) && (
             <Alert severity="warning">Changing the address, secret or data level switches this provider off until a second administrator approves it again.</Alert>
           )}
           <ActionError error={action.error} />
@@ -184,7 +191,7 @@ function Setting({ label, ok, children }: { label: string; ok?: boolean; childre
   );
 }
 
-/** Asks before deleting; the API refuses anything still routed and records the deletion. */
+/** Asks before deleting; the API refuses anything still in use and records the deletion. */
 function ConfirmDelete({ title, children, onClose, onConfirm }: {
   title: string; children: ReactNode; onClose: () => void; onConfirm: () => Promise<unknown>;
 }) {
@@ -209,9 +216,63 @@ function ConfirmDelete({ title, children, onClose, onConfirm }: {
   );
 }
 
-/** Tasks currently routed to any of the given models. */
-const tasksOn = (routes: AIRoute[], modelIds: string[]) =>
-  routes.filter((r) => modelIds.includes(r.model_pk)).map((r) => humanize(r.task));
+/** Tasks that use any of the given models, as their model or fallback. */
+const tasksOn = (tasks: AITask[], modelIds: string[]) =>
+  tasks.filter((t) => [t.model_pk, t.fallback_model_pk].some((id) => id && modelIds.includes(id))).map((t) => t.name);
+const usedBy = (tasks: AITask[], modelIds: string[]) => {
+  const names = tasksOn(tasks, modelIds);
+  return names.length ? `Used by ${names.join(', ')}. Choose another model there first.` : null;
+};
+
+/** On/off for a provider or model. Switching off something tasks use asks first. */
+function PowerSwitch({ name, on, save, onDone, showState = false }: {
+  name: string; on: boolean; save: (body: { is_enabled: boolean; confirm_in_use?: boolean }) => Promise<unknown>;
+  onDone: () => void; showState?: boolean;
+}) {
+  const action = useAction();
+  const [inUse, setInUse] = useState<string[] | null>(null);
+  const toggle = (is_enabled: boolean) => action.run(async () => {
+    try {
+      await save({ is_enabled });
+      onDone();
+    } catch (err) {
+      const tasks = tasksInUse(err);
+      if (!tasks) throw err;
+      setInUse(tasks);
+    }
+  });
+  const input = (
+    <Switch checked={on} disabled={action.busy} slotProps={{ input: { 'aria-label': `Enable ${name}` } }}
+      onChange={(e) => void toggle(e.target.checked)} />
+  );
+  return (
+    <>
+      {showState
+        ? <FormControlLabel label={on ? 'On' : 'Off'} sx={{ m: 0, '& .MuiFormControlLabel-label': { minWidth: 24, fontSize: 14 } }} control={input} />
+        : input}
+      {!inUse && <ActionError error={action.error} />}
+      {inUse && (
+        <Dialog open onClose={() => setInUse(null)} fullWidth maxWidth="xs">
+          <DialogTitle>Switch off {name}?</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2">
+              {inUse.join(', ')} {inUse.length === 1 ? 'uses' : 'use'} it. Without another model or a fallback there, that AI work
+              stops with an error until you choose one.
+            </Typography>
+            <ActionError error={action.error} />
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setInUse(null)}>Keep it on</Button>
+            <Button color="error" variant="contained" disabled={action.busy}
+              onClick={() => void action.run(() => save({ is_enabled: false, confirm_in_use: true }), () => { setInUse(null); onDone(); })}>
+              Switch off
+            </Button>
+          </DialogActions>
+        </Dialog>
+      )}
+    </>
+  );
+}
 
 function DeleteButton({ label, blockedBy, onClick }: { label: string; blockedBy: string | null; onClick: () => void }) {
   const button = (
@@ -220,23 +281,22 @@ function DeleteButton({ label, blockedBy, onClick }: { label: string; blockedBy:
   return blockedBy ? <Tooltip title={blockedBy}><span>{button}</span></Tooltip> : button;
 }
 
-function Providers({ providers, models, routes, pending, refresh, submit }: {
-  providers: AIProvider[]; models: AIModel[]; routes: AIRoute[]; pending: AIChangeRequest[]; refresh: () => void; submit: Submit;
+function Providers({ providers, models, tasks, pending, refresh, submit }: {
+  providers: AIProvider[]; models: AIModel[]; tasks: AITask[]; pending: AIChangeRequest[]; refresh: () => void; submit: Submit;
 }) {
   const [editing, setEditing] = useState<AIProvider | 'new' | null>(null);
   const [deleting, setDeleting] = useState<AIProvider | null>(null);
   const action = useAction();
   const modelsOf = (id: string) => models.filter((m) => m.provider_id === id);
-  const blocked = (p: AIProvider) => {
-    if (p.kind === LOCAL) return 'The local rules engine is the fallback for every task and cannot be deleted.';
-    const tasks = tasksOn(routes, modelsOf(p.id).map((m) => m.id));
-    return tasks.length ? `Handles ${tasks.join(', ')}. Route those tasks elsewhere first.` : null;
-  };
+  const blocked = (p: AIProvider) => usedBy(tasks, modelsOf(p.id).map((m) => m.id));
   return (
     <Card>
       <PanelHeader title="Providers" count={String(providers.length)}
         action={<Button size="small" variant="outlined" onClick={() => setEditing('new')}>+ Add provider</Button>} />
       <ActionError error={action.error} />
+      {providers.length === 0 && (
+        <Box sx={{ px: 2.5, py: 2 }}><Empty>No providers yet. Add Gemini, Claude or OpenAI to use AI in the platform.</Empty></Box>
+      )}
       <List disablePadding aria-label="Providers">
         {providers.map((p, i) => (
           <ListItem key={p.id} divider={i < providers.length - 1} sx={{ display: 'block', px: 2.5, py: 2 }}>
@@ -246,31 +306,31 @@ function Providers({ providers, models, routes, pending, refresh, submit }: {
                 <Typography variant="body2" sx={muted}>{kindLabel(p.kind)}</Typography>
               </Box>
               {pending.some((c) => c.target_id === p.id) && <Chip size="small" color="warning" variant="outlined" label="Pending approval" />}
+              <Button size="small" disabled={action.busy} aria-label={`Test connection to ${p.name}`}
+                onClick={() => void action.run(() => endpoints.testAiProvider(p.id), refresh)}>Test connection</Button>
               <Button size="small" aria-label={`Edit ${p.name}`} onClick={() => setEditing(p)}>Edit</Button>
               <DeleteButton label={`Delete ${p.name}`} blockedBy={blocked(p)} onClick={() => setDeleting(p)} />
-              <FormControlLabel label={p.is_enabled ? 'On' : 'Off'} sx={{ m: 0, '& .MuiFormControlLabel-label': { minWidth: 24, fontSize: 14 } }} control={
-                <Switch checked={p.is_enabled} disabled={action.busy} slotProps={{ input: { 'aria-label': `Enable ${p.name}` } }}
-                  onChange={(e) => void action.run(submit(() => endpoints.updateAiProvider(p.id, { is_enabled: e.target.checked })), refresh)} />
-              } />
+              <PowerSwitch name={p.name} on={p.is_enabled} showState onDone={refresh}
+                save={(body) => submit(() => endpoints.updateAiProvider(p.id, body))()} />
             </Stack>
-            <Box component="dl" sx={{ m: 0, mt: 1.5, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(4, 1fr)' } }}>
+            <Box component="dl" sx={{ m: 0, mt: 1.5, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', lg: 'repeat(5, 1fr)' } }}>
               <Setting label="Data processed in">{p.data_residency}</Setting>
               <Setting label="Highest data level">{humanize(p.max_classification)}</Setting>
-              {p.kind === LOCAL ? <Setting label="API key">Not needed</Setting> : (
-                <>
-                  <Setting label="API key" ok={p.secret_configured}>
-                    {`APP_SECRET_${p.secret_ref ?? ''} ${p.secret_configured ? 'set' : 'missing'}`}
-                  </Setting>
-                  <Setting label="Key may be sent to" ok={p.host_allowed}>
-                    {p.host_allowed ? `${p.target_host ?? ''} allowed` : `${p.target_host ?? 'address'} not allowed`}
-                    {!p.host_allowed && (
-                      <Typography component="span" variant="body2" sx={{ ...muted, display: 'block' }}>
-                        Server allows: {p.allowed_hosts.length ? p.allowed_hosts.join(', ') : 'no hosts'}
-                      </Typography>
-                    )}
-                  </Setting>
-                </>
-              )}
+              <Setting label="API key" ok={p.secret_configured}>
+                {`APP_SECRET_${p.secret_ref ?? ''} ${p.secret_configured ? 'set' : 'missing'}`}
+              </Setting>
+              <Setting label="Key may be sent to" ok={p.host_allowed}>
+                {p.host_allowed ? `${p.target_host ?? ''} allowed` : `${p.target_host ?? 'address'} not allowed`}
+                {!p.host_allowed && (
+                  <Typography component="span" variant="body2" sx={{ ...muted, display: 'block' }}>
+                    Server allows: {p.allowed_hosts.length ? p.allowed_hosts.join(', ') : 'no hosts'}
+                  </Typography>
+                )}
+              </Setting>
+              <Setting label="Connection" ok={p.test_ok ?? undefined}>
+                {p.tested_at ? `${p.test_ok ? 'Working' : 'Failed'}, tested ${timeAgo(p.tested_at)}` : 'Not tested yet'}
+                {p.test_message && <Typography component="span" variant="body2" sx={{ ...muted, display: 'block' }}>{p.test_message}</Typography>}
+              </Setting>
             </Box>
           </ListItem>
         ))}
@@ -293,83 +353,108 @@ function Providers({ providers, models, routes, pending, refresh, submit }: {
 
 // ---------------------------------------------------------------- models
 
-function ModelDialog({ providers, onClose, onSaved }: { providers: AIProvider[]; onClose: () => void; onSaved: () => void }) {
-  const external = providers.filter((p) => p.kind !== LOCAL);
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const text = (v: string | number | null | undefined) => (v === null || v === undefined ? '' : String(v));
+const numberOrNull = (v: string) => (v.trim() === '' ? null : Number(v));
+/** An empty field is fine (not known, or the default); anything else must be a number in range. */
+const inRange = (v: string, min: number, max = Infinity) => v.trim() === '' || (Number(v) >= min && Number(v) <= max);
+
+function ModelDialog({ model, providers, onClose, onSaved, submit }: {
+  model?: AIModel; providers: AIProvider[]; onClose: () => void; onSaved: () => void; submit: Submit;
+}) {
   const [f, setF] = useState({
-    provider_id: external[0]?.id ?? '', model_id: '', display_name: '', effort: '', max_output_tokens: '16000',
-    input_cost_per_mtok: '0', output_cost_per_mtok: '0', allow_refusal_fallback: false,
+    provider_id: model?.provider_id ?? providers[0]?.id ?? '', model_id: model?.model_id ?? '', display_name: model?.display_name ?? '',
+    effort: model?.effort ?? '', max_output_tokens: text(model?.max_output_tokens ?? 16000), max_input_tokens: text(model?.max_input_tokens),
+    input_cost_per_mtok: text(model?.input_cost_per_mtok && Number(model.input_cost_per_mtok)),
+    output_cost_per_mtok: text(model?.output_cost_per_mtok && Number(model.output_cost_per_mtok)),
+    structured_output: model?.capabilities.includes('structured_output') ?? true,
+    temperature: model?.capabilities.includes('temperature') ?? false,
+    allow_refusal_fallback: model?.allow_refusal_fallback ?? false,
   });
   const action = useAction();
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const provider = providers.find((p) => p.id === f.provider_id);
-  const ready = f.provider_id && f.model_id.trim().length >= 2 && f.display_name.trim().length >= 2;
+  const claude = provider?.kind === 'anthropic';
+  const ready = f.provider_id && f.model_id.trim().length >= 2 && f.display_name.trim().length >= 2
+    && f.max_output_tokens.trim() !== '' && inRange(f.max_output_tokens, 256, 64000) && inRange(f.max_input_tokens, 256)
+    && inRange(f.input_cost_per_mtok, 0) && inRange(f.output_cost_per_mtok, 0);
+  const body = {
+    display_name: f.display_name.trim(), effort: f.effort || null, max_output_tokens: Number(f.max_output_tokens),
+    max_input_tokens: numberOrNull(f.max_input_tokens),
+    input_cost_per_mtok: numberOrNull(f.input_cost_per_mtok), output_cost_per_mtok: numberOrNull(f.output_cost_per_mtok),
+    capabilities: [...(f.structured_output ? ['structured_output'] : []), ...(f.temperature && !claude ? ['temperature'] : [])],
+    allow_refusal_fallback: f.allow_refusal_fallback,
+  };
+  const save = () => action.run(submit(() => (model
+    ? endpoints.updateAiModel(model.id, body)
+    : endpoints.createAiModel({ ...body, provider_id: f.provider_id, model_id: f.model_id.trim() }))), onSaved);
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Add model</DialogTitle>
+      <DialogTitle>{model ? `Edit ${model.display_name}` : 'Add model'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
-          <TextField select label="Provider" value={f.provider_id} onChange={set('provider_id')}
-            helperText={external.length === 0 ? 'Add a provider first.' : undefined}>
-            {external.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+          <TextField select label="Provider" value={f.provider_id} onChange={set('provider_id')} disabled={Boolean(model)}
+            helperText={providers.length === 0 ? 'Add a provider first.' : undefined}>
+            {providers.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
           </TextField>
-          <TextField label="Model ID" value={f.model_id} onChange={set('model_id')}
-            placeholder={provider?.kind === 'anthropic' ? 'e.g. claude-opus-5-5' : 'The model name your gateway expects'} />
+          <TextField label="Model ID" value={f.model_id} onChange={set('model_id')} disabled={Boolean(model)}
+            helperText={model ? 'To use another model ID, add a new model.' : 'Exactly as the provider writes it.'} />
           <TextField label="Display name" value={f.display_name} onChange={set('display_name')} />
           <TextField select label="Effort (optional)" value={f.effort} onChange={set('effort')}>
             <MenuItem value="">Provider default</MenuItem>
-            {['low', 'medium', 'high', 'xhigh', 'max'].map((e) => <MenuItem key={e} value={e}>{humanize(e)}</MenuItem>)}
+            {EFFORTS.map((e) => <MenuItem key={e} value={e}>{humanize(e)}</MenuItem>)}
           </TextField>
           <Stack direction="row" spacing={2}>
-            <TextField label="Max output tokens" type="number" value={f.max_output_tokens} onChange={set('max_output_tokens')} />
-            <TextField label="Input USD / M tokens" type="number" value={f.input_cost_per_mtok} onChange={set('input_cost_per_mtok')} />
-            <TextField label="Output USD / M tokens" type="number" value={f.output_cost_per_mtok} onChange={set('output_cost_per_mtok')} />
+            <TextField fullWidth label="Max input tokens (optional)" type="number" value={f.max_input_tokens} onChange={set('max_input_tokens')} />
+            <TextField fullWidth label="Max output tokens" type="number" value={f.max_output_tokens} onChange={set('max_output_tokens')} />
           </Stack>
-          <FormControlLabel
-            control={<Checkbox checked={f.allow_refusal_fallback} onChange={(e) => setF({ ...f, allow_refusal_fallback: e.target.checked })} />}
-            label="Allow the provider to retry a declined request on another of its models" />
+          <Stack direction="row" spacing={2}>
+            <TextField fullWidth label="Input USD / M tokens" type="number" value={f.input_cost_per_mtok} onChange={set('input_cost_per_mtok')} />
+            <TextField fullWidth label="Output USD / M tokens" type="number" value={f.output_cost_per_mtok} onChange={set('output_cost_per_mtok')} />
+          </Stack>
+          <Typography variant="caption" sx={muted}>Leave the prices empty if you do not know them: costs are then shown as “price not set”.</Typography>
+          <div>
+            <FormControlLabel label="Can answer in a fixed JSON structure (every AI task needs this)"
+              control={<Checkbox checked={f.structured_output} onChange={(e) => setF({ ...f, structured_output: e.target.checked })} />} />
+            <FormControlLabel label={claude ? 'Accepts a temperature (Claude models do not)' : 'Accepts a temperature'}
+              control={<Checkbox checked={f.temperature && !claude} disabled={claude} onChange={(e) => setF({ ...f, temperature: e.target.checked })} />} />
+            <FormControlLabel label="Allow the provider to retry a declined request on another of its models"
+              control={<Checkbox checked={f.allow_refusal_fallback} onChange={(e) => setF({ ...f, allow_refusal_fallback: e.target.checked })} />} />
+          </div>
           <Typography variant="caption" sx={muted}>
-            Off by default: a fallback model is one more model processing your data, so a second administrator must approve it.
+            The last one is off by default: it is one more model processing your data, so a second administrator must approve it.
           </Typography>
           <ActionError error={action.error} />
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" disabled={!ready || action.busy}
-          onClick={() => void action.run(() => endpoints.createAiModel({
-            provider_id: f.provider_id, model_id: f.model_id.trim(), display_name: f.display_name.trim(),
-            effort: f.effort || null, max_output_tokens: Number(f.max_output_tokens),
-            input_cost_per_mtok: f.input_cost_per_mtok, output_cost_per_mtok: f.output_cost_per_mtok,
-            allow_refusal_fallback: f.allow_refusal_fallback,
-          }), onSaved)}>
-          Add
-        </Button>
+        <Button variant="contained" disabled={!ready || action.busy} onClick={() => void save()}>{model ? 'Save' : 'Add'}</Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-function Models({ providers, models, routes, refresh, submit }: {
-  providers: AIProvider[]; models: AIModel[]; routes: AIRoute[]; refresh: () => void; submit: Submit;
+const price = (m: AIModel) => (m.input_cost_per_mtok === null || m.output_cost_per_mtok === null
+  ? 'Not set' : `${Number(m.input_cost_per_mtok)} / ${Number(m.output_cost_per_mtok)}`);
+
+function Models({ providers, models, tasks, refresh, submit }: {
+  providers: AIProvider[]; models: AIModel[]; tasks: AITask[]; refresh: () => void; submit: Submit;
 }) {
-  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<AIModel | 'new' | null>(null);
   const [deleting, setDeleting] = useState<AIModel | null>(null);
-  const blocked = (m: AIModel) => {
-    const tasks = tasksOn(routes, [m.id]);
-    return tasks.length ? `Handles ${tasks.join(', ')}. Route those tasks elsewhere first.` : null;
-  };
-  const action = useAction();
   const name = (id: string) => providers.find((p) => p.id === id)?.name ?? '—';
   return (
     <Card>
       <PanelHeader title="Models" count={String(models.length)}
-        action={<Button size="small" variant="outlined" onClick={() => setAdding(true)}>+ Add model</Button>} />
+        action={<Button size="small" variant="outlined" onClick={() => setEditing('new')}>+ Add model</Button>} />
       <TableContainer>
         <Table size="small" aria-label="Models" sx={edge}>
           <TableHead>
             <TableRow>
-              <TableCell>Model</TableCell><TableCell>Provider</TableCell><TableCell>Effort</TableCell>
-              <TableCell align="right">USD per M tokens, in / out</TableCell><TableCell align="right">Enabled</TableCell><TableCell />
+              <TableCell>Model</TableCell><TableCell>Effort</TableCell>
+              <TableCell align="right">Max tokens<br />in / out</TableCell>
+              <TableCell align="right">USD per M<br />in / out</TableCell><TableCell align="right">Enabled</TableCell><TableCell />
             </TableRow>
           </TableHead>
           <TableBody>
@@ -377,25 +462,31 @@ function Models({ providers, models, routes, refresh, submit }: {
               <TableRow key={m.id}>
                 <TableCell>
                   <Typography variant="body2" sx={{ fontWeight: 600 }}>{m.display_name}</Typography>
-                  {m.model_id !== m.display_name && <Typography variant="body2" sx={muted}>{m.model_id}</Typography>}
+                  <Typography variant="body2" sx={muted}>
+                    {name(m.provider_id)}{m.model_id !== m.display_name && ` · ${m.model_id}`}
+                  </Typography>
                 </TableCell>
-                <TableCell>{name(m.provider_id)}</TableCell>
                 <TableCell>{m.effort ? humanize(m.effort) : 'Default'}</TableCell>
-                <TableCell align="right">{Number(m.input_cost_per_mtok)} / {Number(m.output_cost_per_mtok)}</TableCell>
+                <TableCell align="right">{m.max_input_tokens?.toLocaleString() ?? '—'} / {m.max_output_tokens.toLocaleString()}</TableCell>
+                <TableCell align="right">{price(m)}</TableCell>
                 <TableCell align="right">
-                  <Switch checked={m.is_enabled} disabled={action.busy} slotProps={{ input: { 'aria-label': `Enable ${m.display_name}` } }}
-                    onChange={(e) => void action.run(submit(() => endpoints.updateAiModel(m.id, { is_enabled: e.target.checked })), refresh)} />
+                  <PowerSwitch name={m.display_name} on={m.is_enabled} onDone={refresh}
+                    save={(body) => submit(() => endpoints.updateAiModel(m.id, body))()} />
                 </TableCell>
-                <TableCell align="right">
-                  <DeleteButton label={`Delete ${m.display_name}`} blockedBy={blocked(m)} onClick={() => setDeleting(m)} />
+                <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                  <Button size="small" aria-label={`Edit ${m.display_name}`} onClick={() => setEditing(m)}>Edit</Button>
+                  <DeleteButton label={`Delete ${m.display_name}`} blockedBy={usedBy(tasks, [m.id])} onClick={() => setDeleting(m)} />
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </TableContainer>
-      <ActionError error={action.error} />
-      {adding && <ModelDialog providers={providers} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); refresh(); }} />}
+      {models.length === 0 && <Box sx={{ px: 2.5, py: 2 }}><Empty>No models yet.</Empty></Box>}
+      {editing && (
+        <ModelDialog model={editing === 'new' ? undefined : editing} providers={providers} submit={submit} onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); refresh(); }} />
+      )}
       {deleting && (
         <ConfirmDelete title={`Delete ${deleting.display_name}?`} onClose={() => { setDeleting(null); refresh(); }}
           onConfirm={() => endpoints.deleteAiModel(deleting.id)}>
@@ -406,62 +497,159 @@ function Models({ providers, models, routes, refresh, submit }: {
   );
 }
 
-// ---------------------------------------------------------------- routing
+// ---------------------------------------------------------------- tasks
 
-function Routing({ routes, providers, models, pending, refresh, submit }: {
-  routes: AIRoute[]; providers: AIProvider[]; models: AIModel[]; pending: AIChangeRequest[]; refresh: () => void; submit: Submit;
+function TaskDialog({ task, providers, models, onClose, onSaved }: {
+  task: AITask; providers: AIProvider[]; models: AIModel[]; onClose: () => void; onSaved: (pending: AIChangeRequest[]) => void;
 }) {
+  const [f, setF] = useState({
+    model_pk: task.model_pk ?? '', fallback_model_pk: task.fallback_model_pk ?? '', temperature: text(task.temperature && Number(task.temperature)),
+    max_output_tokens: text(task.max_output_tokens), timeout_seconds: text(task.timeout_seconds), retry_count: text(task.retry_count),
+    is_active: task.is_active,
+  });
   const action = useAction();
-  const provider = (m: AIModel) => providers.find((p) => p.id === m.provider_id);
-  // Only models whose provider and model are both switched on can take a task.
-  const usable = models.filter((m) => m.is_enabled && provider(m)?.is_enabled);
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const providerOf = (id: string) => providers.find((p) => p.id === models.find((m) => m.id === id)?.provider_id);
+  const isOn = (m: AIModel) => m.is_enabled && Boolean(providerOf(m.id)?.is_enabled);
+  // What can take the task, plus what it has now even if that was switched off since.
+  const options = (current: string | null) => models.filter((m) => (isOn(m) && m.capabilities.includes('structured_output')) || m.id === current);
+  const option = (m: AIModel) => (
+    <MenuItem key={m.id} value={m.id}>{providerOf(m.id)?.name} · {m.display_name}{isOn(m) ? '' : ' (switched off)'}</MenuItem>
+  );
+  const main = providerOf(f.model_pk);
+  const fallback = providerOf(f.fallback_model_pk);
+  const without = [f.model_pk, f.fallback_model_pk]
+    .flatMap((id) => models.filter((m) => m.id === id && !m.capabilities.includes('temperature'))).map((m) => m.display_name);
+  const asks = (f.model_pk !== '' && f.model_pk !== task.model_pk) || (f.fallback_model_pk !== '' && f.fallback_model_pk !== task.fallback_model_pk);
+  const ready = inRange(f.temperature, 0, 2) && inRange(f.max_output_tokens, 256, 64000)
+    && f.timeout_seconds.trim() !== '' && inRange(f.timeout_seconds, 5, 120) && f.retry_count.trim() !== '' && inRange(f.retry_count, 0, 3);
+  const save = () => action.run(async () => {
+    const saved = await endpoints.setAiTask(task.key, {
+      model_pk: f.model_pk || null, fallback_model_pk: f.fallback_model_pk || null, temperature: f.temperature.trim() || null,
+      max_output_tokens: numberOrNull(f.max_output_tokens), timeout_seconds: Number(f.timeout_seconds),
+      retry_count: Number(f.retry_count), is_active: f.is_active,
+    });
+    onSaved(saved.pending);
+  });
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
+      <DialogTitle>{task.name}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          <TextField select label="Model" value={f.model_pk} slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+            onChange={(e) => setF({ ...f, model_pk: e.target.value, fallback_model_pk: ['', f.fallback_model_pk].includes(e.target.value) ? '' : f.fallback_model_pk })}>
+            <MenuItem value="">None: this AI work is unavailable</MenuItem>
+            {options(task.model_pk).map(option)}
+          </TextField>
+          <TextField select label="Fallback model" slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }} value={f.fallback_model_pk} onChange={set('fallback_model_pk')} disabled={!f.model_pk}
+            helperText="Tried once when the model is rate limited, too slow or unreachable. Never for a wrong key, a declined request or a used-up budget.">
+            <MenuItem value="">No fallback</MenuItem>
+            {options(task.fallback_model_pk).filter((m) => m.id !== f.model_pk).map(option)}
+          </TextField>
+          {main && fallback && main.id === fallback.id && (
+            <Alert severity="warning">Both models are from {main.name}. If that provider is down or its quota is used up, the fallback fails too.</Alert>
+          )}
+          {main && fallback && LEVELS.indexOf(fallback.max_classification) < LEVELS.indexOf(main.max_classification) && (
+            <Alert severity="warning">The fallback may only receive data up to {humanize(fallback.max_classification)}, so projects above that have no fallback.</Alert>
+          )}
+          <Stack direction="row" spacing={2}>
+            <TextField fullWidth label="Time limit per attempt (seconds)" type="number" value={f.timeout_seconds} onChange={set('timeout_seconds')} helperText="5 to 120" />
+            <TextField fullWidth label="Retries on the model" type="number" value={f.retry_count} onChange={set('retry_count')} helperText="0 to 3, before the fallback" />
+          </Stack>
+          <Stack direction="row" spacing={2}>
+            <TextField fullWidth label="Max output tokens (optional)" type="number" value={f.max_output_tokens} onChange={set('max_output_tokens')}
+              helperText="Empty: the model’s own limit" />
+            <TextField fullWidth label="Temperature (optional)" type="number" value={f.temperature} onChange={set('temperature')}
+              helperText={f.temperature && without.length ? `Not used by ${without.join(', ')}` : '0 to 2. Empty: the provider’s default'} />
+          </Stack>
+          <FormControlLabel label="Active" control={<Switch checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} />} />
+          {asks && (
+            <Alert severity="info">The new model starts after a second administrator approves it. Until then the current one stays. The other settings apply at once.</Alert>
+          )}
+          <ActionError error={action.error} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" disabled={!ready || action.busy} onClick={() => void save()}>Save</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function Tasks({ tasks, providers, models, pending, onSaved }: {
+  tasks: AITask[]; providers: AIProvider[]; models: AIModel[]; pending: AIChangeRequest[]; onSaved: (pending: AIChangeRequest[]) => void;
+}) {
+  const [editing, setEditing] = useState<AITask | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const describe = (id: string | null) => {
+    const model = models.find((m) => m.id === id);
+    if (!model) return null;
+    const provider = providers.find((p) => p.id === model.provider_id);
+    return { label: `${provider?.name ?? '—'} · ${model.display_name}`, off: !model.is_enabled || !provider?.is_enabled, level: provider?.max_classification };
+  };
+  const waiting = (key: string, action: AIChangeRequest['action']) => pending.some((c) => c.action === action && c.payload.task === key)
+    && <Chip size="small" color="warning" variant="outlined" label="Change pending approval" sx={{ mt: 0.5 }} />;
+  const cell = (id: string | null, none: string) => {
+    const m = describe(id);
+    return (
+      <>
+        <Typography variant="body2" sx={m ? undefined : muted}>{m?.label ?? none}</Typography>
+        {m?.level && <Typography variant="body2" sx={muted}>Data up to {humanize(m.level)}</Typography>}
+        {m?.off && <Typography variant="body2" color="error">Switched off</Typography>}
+      </>
+    );
+  };
   return (
     <Card>
-      <PanelHeader title="Which model does each task" />
+      <PanelHeader title="Which model does each kind of AI work" />
       <Typography variant="body2" sx={{ ...muted, px: 2.5, py: 1.5, maxWidth: 860 }}>
-        A task with no model uses the local rules engine. Sending a task to an external model takes effect only after a second
-        administrator approves it; moving it back is immediate. Every call is checked against the project's data
-        classification, the input limit and the monthly budget, and never falls back to an unapproved model.
+        Every call is checked against the project’s data level, the input limit and the monthly budget. A new model or fallback takes
+        effect after a second administrator approves it; removing one is immediate.
       </Typography>
       <TableContainer>
-        <Table size="small" aria-label="Task routing" sx={edge}>
+        <Table size="small" aria-label="AI tasks" sx={edge}>
           <TableHead>
-            <TableRow><TableCell>Task</TableCell><TableCell>Model</TableCell><TableCell>Highest data level</TableCell></TableRow>
+            <TableRow>
+              <TableCell>AI work</TableCell><TableCell>Model</TableCell><TableCell>Fallback</TableCell><TableCell />
+            </TableRow>
           </TableHead>
           <TableBody>
-            {TASKS.map(([task, label]) => {
-              const route = routes.find((r) => r.task === task);
-              const [name, detail] = label.split(': ');
-              return (
-                <TableRow key={task}>
-                  <TableCell sx={{ minWidth: 240 }}>
-                    <Typography variant="body2" sx={{ fontWeight: 600 }}>{name}</Typography>
-                    <Typography variant="body2" sx={muted}>{detail && detail.charAt(0).toUpperCase() + detail.slice(1)}</Typography>
-                  </TableCell>
-                  <TableCell sx={{ minWidth: 280 }}>
-                    <TextField select size="small" fullWidth value={route?.model_pk ?? ''} disabled={action.busy}
-                      slotProps={{ htmlInput: { 'aria-label': `Model for ${label}` } }}
-                      onChange={(e) => void action.run(submit(() => endpoints.setAiRoute(task, e.target.value)), refresh)}>
-                      {!route && <MenuItem value="">Local rules engine (default)</MenuItem>}
-                      {usable.map((m) => <MenuItem key={m.id} value={m.id}>{provider(m)?.name} · {m.display_name}</MenuItem>)}
-                      {route && !usable.some((m) => m.id === route.model_pk) && (
-                        <MenuItem value={route.model_pk} disabled>{route.provider_name} · {route.model_name} (switched off)</MenuItem>
-                      )}
-                    </TextField>
-                  </TableCell>
-                  <TableCell>
-                    {route ? humanize(route.max_classification) : 'Restricted (no data leaves)'}
-                    {pending.some((c) => c.action === 'route_task' && c.payload.task === task) && (
-                      <Chip size="small" color="warning" variant="outlined" label="Change pending approval" sx={{ ml: 1 }} />
-                    )}
-                  </TableCell>
-                </TableRow>
-              );
-            })}
+            {tasks.map((t) => (
+              <TableRow key={t.key} sx={{ verticalAlign: 'top' }}>
+                <TableCell sx={{ minWidth: 240 }}>
+                  <Typography component="div" variant="body2" sx={{ fontWeight: 600 }}>
+                    {t.name}
+                    {t.steps.length === 0 && <Chip size="small" label="Not used yet" sx={{ ml: 1 }} />}
+                    {!t.is_active && <Chip size="small" color="warning" label="Off" sx={{ ml: 1 }} />}
+                  </Typography>
+                  <Typography variant="body2" sx={muted}>{t.description}</Typography>
+                  {t.steps.length > 0 && (
+                    <Button size="small" sx={{ ml: -0.5 }} aria-expanded={open === t.key} aria-label={`What ${t.name} covers`}
+                      onClick={() => setOpen(open === t.key ? null : t.key)}>
+                      {open === t.key ? 'Hide' : `Covers ${t.steps.length} ${t.steps.length === 1 ? 'step' : 'steps'}`}
+                    </Button>
+                  )}
+                  {open === t.key && (
+                    <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
+                      {t.steps.map((s) => <Typography key={s} component="li" variant="body2">{s}</Typography>)}
+                    </Box>
+                  )}
+                </TableCell>
+                <TableCell sx={{ minWidth: 130 }}>{cell(t.model_pk, 'None')}{waiting(t.key, 'route_task')}</TableCell>
+                <TableCell sx={{ minWidth: 130 }}>{cell(t.fallback_model_pk, 'None')}{waiting(t.key, 'set_fallback')}</TableCell>
+                <TableCell align="right">
+                  <Button size="small" variant="outlined" aria-label={`Change ${t.name}`} onClick={() => setEditing(t)}>Change</Button>
+                </TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
       </TableContainer>
-      <ActionError error={action.error} />
+      {editing && (
+        <TaskDialog task={editing} providers={providers} models={models} onClose={() => setEditing(null)}
+          onSaved={(asked) => { setEditing(null); onSaved(asked); }} />
+      )}
     </Card>
   );
 }
@@ -541,8 +729,8 @@ function History({ changes }: { changes: AIChangeRequest[] }) {
     <Card>
       <PanelHeader title="Approval history" count={decided.length ? String(decided.length) : undefined} />
       <Typography variant="body2" sx={{ ...muted, px: 2.5, py: 1.5, maxWidth: 860 }}>
-        Switching on an external provider, sending a task to an external model, or letting a model fall back to another model
-        takes effect only when a different administrator, signed in with MFA, approves it.
+        Switching on a provider, giving a task a new model or fallback, or letting a provider retry declined requests on
+        another of its models takes effect only when a different administrator, signed in with MFA, approves it.
       </Typography>
       {decided.length === 0 ? <Box sx={{ px: 2.5, pb: 1.5 }}><Empty>No decisions yet.</Empty></Box> : (
         <TableContainer>
@@ -585,7 +773,35 @@ function Figure({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Usage() {
+const seconds = (ms: number | null) => (ms === null ? '—' : `${(ms / 1000).toFixed(1)} s`);
+const BREAKDOWNS = { task: 'AI work', step: 'Step', provider_name: 'Provider', model_id: 'Model' } as const;
+type Breakdown = keyof typeof BREAKDOWNS;
+
+/** Known costs; calls on a model without a price are named, never counted as free. */
+function cost(usd: number, unpriced: number): string {
+  if (unpriced === 0) return `$${usd.toFixed(2)}`;
+  return usd > 0 ? `$${usd.toFixed(2)} + ${unpriced} without a price` : 'Price not set';
+}
+
+function groupRows(rows: AIUsageRow[], by: Breakdown) {
+  const groups = new Map<string, Omit<AIUsageRow, 'cost_usd'> & { cost: number; time: number }>();
+  for (const r of rows) {
+    const time = (r.avg_latency_ms ?? 0) * r.succeeded;
+    const g = groups.get(r[by]);
+    if (!g) {
+      groups.set(r[by], { ...r, cost: Number(r.cost_usd), time });
+      continue;
+    }
+    for (const k of ['calls', 'succeeded', 'failed', 'fallback_calls', 'input_tokens', 'output_tokens', 'unpriced_calls'] as const) g[k] += r[k];
+    g.cost += Number(r.cost_usd);
+    g.time += time;
+  }
+  // The heaviest use first.
+  return [...groups.entries()].sort(([, a], [, b]) => b.input_tokens + b.output_tokens - a.input_tokens - a.output_tokens);
+}
+
+function Usage({ tasks }: { tasks: AITask[] }) {
+  const [by, setBy] = useState<Breakdown>('task');
   const [tick, setTick] = useState(0);
   const usage = useApi(endpoints.aiUsage, `usage|${tick}`);
   const [limit, setLimit] = useState('');
@@ -597,15 +813,20 @@ function Usage() {
         {(u) => {
           const sum = (pick: (r: (typeof u.rows)[number]) => number) => u.rows.reduce((n, r) => n + pick(r), 0);
           const used = u.monthly_token_limit ? Math.min(100, (u.month_tokens / u.monthly_token_limit) * 100) : null;
-          const rows = [...u.rows].sort((a, b) => b.input_tokens + b.output_tokens - a.input_tokens - a.output_tokens);
+          const rows = groupRows(u.rows, by);
+          const label = (key: string) => by === 'task' ? tasks.find((t) => t.key === key)?.name ?? humanize(key) : by === 'step' ? humanize(key) : key;
           return (
             <>
               <Box sx={{ p: 2.5 }}>
                 <Box component="dl" sx={{ m: 0, display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
-                  <Figure label="Tokens sent to models" value={u.month_tokens.toLocaleString()} />
-                  <Figure label="Calls" value={sum((r) => r.calls).toLocaleString()} />
-                  <Figure label="Blocked or failed" value={sum((r) => r.blocked_or_failed).toLocaleString()} />
-                  <Figure label="Cost" value={`$${sum((r) => Number(r.cost_usd)).toFixed(2)}`} />
+                  <Figure label="Requests" value={u.executions.toLocaleString()} />
+                  <Figure label="Succeeded" value={u.succeeded.toLocaleString()} />
+                  <Figure label="Failed or blocked" value={u.failed.toLocaleString()} />
+                  <Figure label="Used the fallback" value={u.executions ? `${u.used_fallback} (${Math.round((u.used_fallback / u.executions) * 100)}%)` : '0'} />
+                  <Figure label="Tokens in" value={sum((r) => r.input_tokens).toLocaleString()} />
+                  <Figure label="Tokens out" value={sum((r) => r.output_tokens).toLocaleString()} />
+                  <Figure label="Estimated cost" value={cost(sum((r) => Number(r.cost_usd)), sum((r) => r.unpriced_calls))} />
+                  <Figure label="Average time" value={seconds(u.avg_duration_ms)} />
                 </Box>
                 <Stack direction={{ xs: 'column', md: 'row' }} sx={{ mt: 2.5, gap: 2, alignItems: { md: 'center' } }}>
                   <Box sx={{ flexGrow: 1 }}>
@@ -632,24 +853,29 @@ function Usage() {
               </Box>
               {rows.length === 0 ? <Box sx={{ px: 2.5, pb: 2 }}><Empty>No AI calls this month.</Empty></Box> : (
                 <TableContainer sx={{ borderTop: 1, borderColor: 'divider' }}>
+                  <TextField select size="small" label="Show by" value={by} sx={{ m: 2.5, mb: 1, width: 200 }}
+                    onChange={(e) => setBy(e.target.value as Breakdown)}>
+                    {Object.entries(BREAKDOWNS).map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
+                  </TextField>
                   <Table size="small" aria-label="AI usage" sx={edge}>
                     <TableHead>
                       <TableRow>
-                        <TableCell>Task</TableCell><TableCell>Model</TableCell><TableCell align="right">Calls</TableCell>
-                        <TableCell align="right">Tokens in</TableCell><TableCell align="right">Tokens out</TableCell>
-                        <TableCell align="right">Blocked or failed</TableCell><TableCell align="right">Cost USD</TableCell>
+                        <TableCell>{BREAKDOWNS[by]}</TableCell><TableCell align="right">Attempts</TableCell>
+                        <TableCell align="right">Failed</TableCell><TableCell align="right">Fallback</TableCell>
+                        <TableCell align="right">Tokens<br />in / out</TableCell>
+                        <TableCell align="right">Average<br />time</TableCell><TableCell align="right">Estimated<br />cost</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {rows.map((r) => (
-                        <TableRow key={`${r.task}|${r.model_id}`}>
-                          <TableCell>{humanize(r.task)}</TableCell>
-                          <TableCell>{r.model_id}</TableCell>
+                      {rows.map(([key, r]) => (
+                        <TableRow key={key}>
+                          <TableCell>{label(key)}</TableCell>
                           <TableCell align="right">{r.calls}</TableCell>
-                          <TableCell align="right">{r.input_tokens.toLocaleString()}</TableCell>
-                          <TableCell align="right">{r.output_tokens.toLocaleString()}</TableCell>
-                          <TableCell align="right" sx={r.blocked_or_failed ? { color: 'error.main', fontWeight: 600 } : undefined}>{r.blocked_or_failed}</TableCell>
-                          <TableCell align="right">{r.cost_usd}</TableCell>
+                          <TableCell align="right" sx={r.failed ? { color: 'error.main', fontWeight: 600 } : undefined}>{r.failed}</TableCell>
+                          <TableCell align="right">{r.fallback_calls}</TableCell>
+                          <TableCell align="right">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</TableCell>
+                          <TableCell align="right">{seconds(r.succeeded ? r.time / r.succeeded : null)}</TableCell>
+                          <TableCell align="right">{cost(r.cost, r.unpriced_calls)}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -667,7 +893,7 @@ function Usage() {
 // ---------------------------------------------------------------- page
 
 const TABS: [string, string][] = [
-  ['tasks', 'Tasks'], ['providers', 'Providers and models'], ['usage', 'Usage'], ['history', 'Approval history'],
+  ['tasks', 'Models by task'], ['providers', 'Providers and models'], ['usage', 'Usage'], ['history', 'Approval history'],
 ];
 
 function AiAdmin() {
@@ -678,13 +904,15 @@ function AiAdmin() {
   const refresh = () => setTick((t) => t + 1);
   const providers = useApi(endpoints.aiProviders, `p|${tick}`);
   const models = useApi(endpoints.aiModels, `m|${tick}`);
-  const routes = useApi(endpoints.aiRoutes, `r|${tick}`);
+  const tasks = useApi(endpoints.aiTasks, `t|${tick}`);
   const changes = useApi(endpoints.aiChanges, `c|${tick}`);
   const [notice, setNotice] = useState<string>();
+  const announce = (asked: AIChangeRequest[]) => setNotice(asked.length
+    ? `Sent for approval: ${asked.map((c) => c.summary).join('; ')}. It takes effect when another administrator approves it.` : undefined);
   const submit: Submit = (fn) => async () => {
     setNotice(undefined);
     const result = await fn();
-    if (isRequest(result)) setNotice(`Sent for approval: ${result.summary}. It takes effect when another administrator approves it.`);
+    if (isRequest(result)) announce([result]);
   };
   const mfa = Boolean(me?.mfa_verified);
   if (me && !me.permissions.includes('ai.configure')) {
@@ -698,12 +926,14 @@ function AiAdmin() {
         </Alert>
       )}
       {notice && <Alert severity="info" onClose={() => setNotice(undefined)}>{notice}</Alert>}
-      <Loadable state={routes}>
-        {(rs) => {
-          const external = rs.filter((r) => r.provider_kind !== LOCAL);
-          return external.length === 0
-            ? <Alert severity="info">No external model is connected. Every AI step runs on the local rules engine inside the platform, so no data leaves the deployment.</Alert>
-            : <Alert severity="warning">{external.length === 1 ? '1 task sends' : `${external.length} tasks send`} requirement content to an external model. Check each provider’s approval before enabling more.</Alert>;
+      <Loadable state={tasks}>
+        {(ts) => {
+          const missing = ts.filter((t) => t.steps.length > 0 && t.is_active && !t.model_pk);
+          return missing.length > 0 && (
+            <Alert severity="warning">
+              No model is set for {missing.map((t) => t.name).join(', ')}, so that AI work shows an error when someone uses it.
+            </Alert>
+          );
         }}
       </Loadable>
       <Loadable state={changes}>
@@ -722,13 +952,14 @@ function AiAdmin() {
                     {(ps) => (
                       <Loadable state={models}>
                         {(ms) => (
-                          <Loadable state={routes}>
-                            {(rs) => tab === 'tasks' ? (
-                              <Routing routes={rs} providers={ps} models={ms} pending={pending} refresh={refresh} submit={submit} />
+                          <Loadable state={tasks}>
+                            {(ts) => tab === 'tasks' ? (
+                              <Tasks tasks={ts} providers={ps} models={ms} pending={pending}
+                                onSaved={(asked) => { announce(asked); refresh(); }} />
                             ) : (
                               <>
-                                <Providers providers={ps} models={ms} routes={rs} pending={pending} refresh={refresh} submit={submit} />
-                                <Models providers={ps} models={ms} routes={rs} refresh={refresh} submit={submit} />
+                                <Providers providers={ps} models={ms} tasks={ts} pending={pending} refresh={refresh} submit={submit} />
+                                <Models providers={ps} models={ms} tasks={ts} refresh={refresh} submit={submit} />
                               </>
                             )}
                           </Loadable>
@@ -737,7 +968,7 @@ function AiAdmin() {
                     )}
                   </Loadable>
                 )}
-                {tab === 'usage' && <Usage />}
+                {tab === 'usage' && <Loadable state={tasks}>{(ts) => <Usage tasks={ts} />}</Loadable>}
                 {tab === 'history' && <History changes={cs} />}
               </Stack>
             </>

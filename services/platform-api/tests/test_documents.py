@@ -1,5 +1,4 @@
 import io
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -8,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import BusinessRuleError
 from app.modules.documents import service as documents_service
+from tests import fake_ai
 from tests.factories import as_user, make_team
 
 pytestmark = pytest.mark.db
@@ -128,27 +128,22 @@ def test_unsafe_or_unsupported_files_are_refused(db_client: TestClient, req: Any
 def test_a_failed_reading_can_be_tried_again(
     db_client: TestClient, req: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real_generate = documents_service.ai.generate
-
     def unreachable(*_: Any, **__: Any) -> Any:
         raise BusinessRuleError("The AI provider could not be reached")
 
-    def wrong_format(*args: Any, **kwargs: Any) -> Any:
-        result = real_generate(*args, **kwargs)
-        return replace(result, output={"unexpected": True})
-
-    monkeypatch.setattr(documents_service.ai, "generate", unreachable)
-    doc = _upload(db_client, req, "brd.md", BRD.encode()).json()
+    with monkeypatch.context() as m:
+        m.setattr(documents_service.ai, "execute", unreachable)
+        doc = _upload(db_client, req, "brd.md", BRD.encode()).json()
     assert doc["status"] == "failed"
     assert "could not be reached" in doc["error"]
 
     # An answer in the wrong shape is a failed reading too, not a server error.
-    monkeypatch.setattr(documents_service.ai, "generate", wrong_format)
-    r = db_client.post(f"/api/v1/documents/{doc['id']}/retry", headers=BA)
+    with monkeypatch.context() as m:
+        m.setitem(fake_ai.ANSWERS, "ExtractionOutput", lambda prompt: {"unexpected": True})
+        r = db_client.post(f"/api/v1/documents/{doc['id']}/retry", headers=BA)
     assert (r.status_code, r.json()["status"]) == (200, "failed")
-    assert "wrong format" in r.json()["error"]
+    assert r.json()["error"]
 
-    monkeypatch.setattr(documents_service.ai, "generate", real_generate)
     # Only someone who can see and edit the requirement may try again.
     outsider = as_user("outsider@example.test")
     assert (
@@ -168,7 +163,7 @@ def test_uploading_a_failed_file_again_retries_it(
         raise BusinessRuleError("The AI provider could not be reached")
 
     with monkeypatch.context() as m:
-        m.setattr(documents_service.ai, "generate", unreachable)
+        m.setattr(documents_service.ai, "execute", unreachable)
         first = _upload(db_client, req, "brd.md", BRD.encode()).json()
     again = _upload(db_client, req, "brd.md", BRD.encode())
     assert again.status_code == 201, again.text

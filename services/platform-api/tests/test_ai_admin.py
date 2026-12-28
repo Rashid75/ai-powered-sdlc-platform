@@ -144,38 +144,179 @@ def test_a_request_made_before_a_settings_change_no_longer_applies(
     assert _approve(db_client, first.json()["id"]).status_code == 409
 
 
-def test_routing_to_an_external_model_needs_approval_local_does_not(
+def _on(client: TestClient, provider_id: str) -> None:
+    r = client.patch(f"{A}/providers/{provider_id}", headers=ADMIN, json={"is_enabled": True})
+    assert _approve(client, r.json()["id"]).status_code == 200
+
+
+def _model(client: TestClient, provider_id: str, name: str = "test-model", **extra: Any) -> Any:
+    body = {"provider_id": provider_id, "model_id": name, "display_name": name, **extra}
+    r = client.post(f"{A}/models", headers=ADMIN, json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _task(client: TestClient, key: str = "quality_checking") -> dict[str, Any]:
+    tasks = client.get(f"{A}/tasks", headers=ADMIN).json()
+    return next(t for t in tasks if t["key"] == key)
+
+
+def _save(client: TestClient, key: str = "quality_checking", **changes: Any) -> Any:
+    task = _task(client, key)
+    keep = {k: v for k, v in task.items() if k not in ("key", "name", "description", "steps")}
+    return client.put(f"{A}/tasks/{key}", headers=ADMIN, json={**keep, **changes})
+
+
+def test_the_five_tasks_and_what_they_cover(db_client: TestClient, team: Any) -> None:
+    tasks = {t["key"]: t for t in db_client.get(f"{A}/tasks", headers=ADMIN).json()}
+    assert list(tasks) == [
+        "requirement_analysis",
+        "requirement_engineering",
+        "quality_checking",
+        "existing_system_analysis",
+        "test_case_generation",
+    ]
+    assert tasks["quality_checking"]["steps"] == ["Quality check", "Answer check"]
+    assert tasks["test_case_generation"]["steps"] == []  # nothing uses it yet
+    assert db_client.put(f"{A}/tasks/nope", headers=ADMIN, json={}).status_code == 404
+
+
+def test_a_task_gets_a_model_and_a_fallback_after_approval(
+    db_client: TestClient, team: Any, keyed: None
+) -> None:
+    before = _task(db_client)["model_pk"]
+    p = _provider(db_client)
+    m, other = _model(db_client, p["id"]), _model(db_client, p["id"], "other-model")
+    off = _save(db_client, model_pk=m["id"])
+    assert off.status_code == 409  # the provider is not on yet
+    _on(db_client, p["id"])
+    same = _save(db_client, model_pk=m["id"], fallback_model_pk=m["id"])
+    assert same.status_code == 422
+
+    saved = _save(
+        db_client,
+        model_pk=m["id"],
+        fallback_model_pk=other["id"],
+        temperature="0.2",
+        timeout_seconds=30,
+        retry_count=2,
+        max_output_tokens=4000,
+    )
+    assert saved.status_code == 202, saved.text
+    # The limits apply at once; the models wait for a second administrator.
+    task = saved.json()["task"]
+    assert (task["model_pk"], task["fallback_model_pk"]) == (before, None)
+    assert (float(task["temperature"]), task["timeout_seconds"]) == (0.2, 30)
+    assert (task["retry_count"], task["max_output_tokens"]) == (2, 4000)
+    main, fallback = saved.json()["pending"]
+    assert (main["action"], fallback["action"]) == ("route_task", "set_fallback")
+    assert "fallback for Quality Checking" in fallback["summary"]
+    assert _approve(db_client, main["id"], ADMIN).status_code == 403
+    assert _approve(db_client, main["id"]).status_code == 200
+    assert _approve(db_client, fallback["id"]).status_code == 200
+    task = _task(db_client)
+    assert (task["model_pk"], task["fallback_model_pk"]) == (m["id"], other["id"])
+
+    # Saving again without changing the models asks nobody; removing one is immediate.
+    assert _save(db_client, retry_count=0).status_code == 200
+    assert _save(db_client, fallback_model_pk=None).json()["task"]["fallback_model_pk"] is None
+    assert _save(db_client, model_pk=None).json()["task"]["model_pk"] is None
+
+
+def test_choosing_again_replaces_the_open_request(
     db_client: TestClient, team: Any, keyed: None
 ) -> None:
     p = _provider(db_client)
-    r = db_client.patch(f"{A}/providers/{p['id']}", headers=ADMIN, json={"is_enabled": True})
-    _approve(db_client, r.json()["id"])
-    model = db_client.post(
+    _on(db_client, p["id"])
+    m, other = _model(db_client, p["id"]), _model(db_client, p["id"], "other-model")
+    [first] = _save(db_client, model_pk=m["id"]).json()["pending"]
+    [again] = _save(db_client, model_pk=m["id"]).json()["pending"]
+    assert again["id"] == first["id"]
+    [second] = _save(db_client, model_pk=other["id"]).json()["pending"]
+    assert _approve(db_client, first["id"]).status_code == 409
+    assert _approve(db_client, second["id"]).status_code == 200
+
+
+def test_a_model_must_suit_the_task_and_its_provider(
+    db_client: TestClient, team: Any, keyed: None
+) -> None:
+    p = _provider(db_client)
+    _on(db_client, p["id"])
+    plain = _model(db_client, p["id"], capabilities=[])
+    r = _save(db_client, model_pk=plain["id"])
+    assert r.status_code == 422
+    assert "structured output" in r.text
+    claude = _provider(
+        db_client,
+        name="Claude (test)",
+        kind="anthropic",
+        base_url=None,
+        secret_ref="AI_CLAUDE",  # noqa: S106 - a name, not a value
+    )
+    r = db_client.post(
         f"{A}/models",
         headers=ADMIN,
-        json={"provider_id": p["id"], "model_id": "test-model", "display_name": "Test model"},
-    ).json()
-    routed = db_client.put(
-        f"{A}/routes/quality_check", headers=ADMIN, json={"model_pk": model["id"]}
+        json={
+            "provider_id": claude["id"],
+            "model_id": "claude-x",
+            "display_name": "Claude X",
+            "capabilities": ["structured_output", "temperature"],
+        },
     )
-    assert routed.status_code == 202, routed.text
-    routes = {x["task"]: x for x in db_client.get(f"{A}/routes", headers=ADMIN).json()}
-    assert routes["quality_check"]["provider_kind"] == "local_heuristic"  # not yet
-    assert _approve(db_client, routed.json()["id"]).status_code == 200
-    routes = {x["task"]: x for x in db_client.get(f"{A}/routes", headers=ADMIN).json()}
-    assert routes["quality_check"]["model_pk"] == model["id"]
-
-    # Moving it back to the local engine is the safe direction: applied at once.
-    local = next(
-        m
-        for m in db_client.get(f"{A}/models", headers=ADMIN).json()
-        if m["model_id"] == "heuristic-v1"
-    )
-    back = db_client.put(f"{A}/routes/quality_check", headers=ADMIN, json={"model_pk": local["id"]})
-    assert back.status_code == 200, back.text
+    assert r.status_code == 422
+    # Only gateways have an address to edit.
+    r = db_client.post(f"{A}/providers", headers=ADMIN, json={**GATEWAY, "kind": "openai"})
+    assert r.status_code == 422
 
 
-def test_fallback_needs_approval(db_client: TestClient, team: Any) -> None:
+def test_switching_off_something_in_use_needs_a_confirmation(
+    db_client: TestClient, team: Any, keyed: None
+) -> None:
+    p, model = _routed_model(db_client)
+    for url in (f"{A}/providers/{p['id']}", f"{A}/models/{model['id']}"):
+        r = db_client.patch(url, headers=ADMIN, json={"is_enabled": False})
+        assert r.status_code == 409
+        assert r.json()["error"]["details"] == {"tasks": ["Quality Checking"], "can_confirm": True}
+        sure = {"is_enabled": False, "confirm_in_use": True}
+        r = db_client.patch(url, headers=ADMIN, json=sure)
+        assert r.status_code == 200, r.text
+        assert r.json()["is_enabled"] is False
+
+
+def test_connection_test_sends_no_content_and_keeps_the_result(
+    db_client: TestClient, team: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = _provider(db_client)
+    assert (p["tested_at"], p["test_ok"]) == (None, None)
+    url = f"{A}/providers/{p['id']}/test"
+    assert db_client.post(url, headers=as_user("ba@example.test")).status_code == 403
+    r = db_client.post(url, headers=ADMIN).json()  # no key on the server yet
+    assert r["test_ok"] is False
+    assert "APP_SECRET_HOSTS_AI_GATEWAY_TEST" in r["test_message"]
+
+    monkeypatch.setenv("APP_SECRET_AI_GATEWAY_TEST", "synthetic-test-key")
+    monkeypatch.setenv("APP_SECRET_HOSTS_AI_GATEWAY_TEST", "gw.example.test")
+    seen: dict[str, Any] = {}
+
+    def get(url: str, **kwargs: Any) -> Any:
+        seen.update(kwargs, url=url)
+        return adapters.httpx2.Response(200, json={"data": []})
+
+    monkeypatch.setattr(adapters.httpx2, "get", get)
+    r = db_client.post(url, headers=ADMIN)
+    assert (r.json()["test_ok"], r.json()["test_message"]) == (True, None)
+    assert seen["url"] == "https://gw.example.test/v1/models"
+    assert seen["follow_redirects"] is False
+    assert "synthetic-test-key" not in r.text
+    assert r.json()["is_enabled"] is False  # testing does not switch it on
+
+    denied = adapters.httpx2.Response(401, json={"error": {"message": "synthetic-test-key bad"}})
+    monkeypatch.setattr(adapters.httpx2, "get", lambda url, **_: denied)
+    r = db_client.post(url, headers=ADMIN)
+    assert r.json()["test_message"] == "The AI provider rejected the configured credential"
+
+
+def test_refusal_fallback_needs_approval(db_client: TestClient, team: Any) -> None:
     p = _provider(db_client)
     model = db_client.post(
         f"{A}/models",
@@ -240,136 +381,6 @@ def test_a_key_is_only_released_for_its_allowed_hosts(monkeypatch: pytest.Monkey
         secrets.resolve_for("AI_X", "https://api.anthropic.com")
 
 
-def test_anthropic_calls_ignore_any_stored_address(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
-
-    class Client:
-        def __init__(self, **kwargs: Any) -> None:
-            seen.update(kwargs)
-            raise RuntimeError("stop before any network call")
-
-    monkeypatch.setattr(adapters.anthropic, "Anthropic", Client)
-    spec = adapters.CallSpec(
-        kind="anthropic",
-        model_id="claude-opus-5-5",
-        base_url="https://attacker.example.test",
-        api_key="synthetic-test-key",
-        effort=None,
-        max_output_tokens=1000,
-        inference_geo=None,
-        allow_refusal_fallback=False,
-        timeout_seconds=5,
-    )
-    with pytest.raises(RuntimeError):
-        adapters.call_model(spec, system="s", prompt="p", schema={}, heuristic=dict)
-    assert seen["base_url"] == "https://api.anthropic.com"
-
-
-def _gateway_spec() -> adapters.CallSpec:
-    return adapters.CallSpec(
-        kind="openai_compatible",
-        model_id="m",
-        base_url="https://gw.example.test/v1",
-        api_key="synthetic-test-key",
-        effort=None,
-        max_output_tokens=1000,
-        inference_geo=None,
-        allow_refusal_fallback=False,
-        timeout_seconds=5,
-    )
-
-
-def _failing_post(status: int, content: bytes) -> Any:
-    def post(url: str, **kwargs: Any) -> Any:
-        request = adapters.httpx2.Request("POST", url)
-        return adapters.httpx2.Response(status, content=content, request=request)
-
-    return post
-
-
-@pytest.mark.parametrize(
-    ("content", "expected"),
-    [
-        # Gemini's OpenAI-compatible endpoint wraps the error in a list.
-        (
-            b'[{"error": {"code": 404, "message": "This model is no longer available."}}]',
-            "The AI provider returned an error (404): This model is no longer available.",
-        ),
-        (
-            b'{"error": {"message": "model\\n  not   found"}}',
-            "The AI provider returned an error (404): model not found",
-        ),
-        # Not a recognised error body: no detail, nothing echoed.
-        (b"<html>Not Found</html>", "The AI provider returned an error (404)"),
-    ],
-)
-def test_gateway_errors_carry_the_provider_message(
-    monkeypatch: pytest.MonkeyPatch, content: bytes, expected: str
-) -> None:
-    monkeypatch.setattr(adapters.httpx2, "post", _failing_post(404, content))
-    with pytest.raises(BusinessRuleError) as caught:
-        adapters.call_model(_gateway_spec(), system="s", prompt="p", schema={}, heuristic=dict)
-    assert str(caught.value) == expected
-
-
-def test_provider_detail_redacts_the_key_and_is_bounded() -> None:
-    body = {"error": {"message": "bad key synthetic-test-key " + "x" * 1000}}
-    detail = adapters.provider_detail(body, "synthetic-test-key")
-    assert detail is not None
-    assert "synthetic-test-key" not in detail
-    assert detail.startswith("bad key [redacted]")
-    assert len(detail) == adapters.MAX_PROVIDER_DETAIL
-
-
-def test_gateway_schema_drops_decoding_limits_but_keeps_structure() -> None:
-    schema = {
-        "title": "Out",
-        "type": "object",
-        "properties": {
-            # A field named like a keyword is a property, not the keyword: kept.
-            "title": {"type": "string", "maxLength": 200, "title": "Title"},
-            "items": {"type": "array", "maxItems": 30, "items": {"type": "integer", "minimum": 0}},
-            "kind": {"enum": ["a", "b"], "default": "a"},
-        },
-        "required": ["title", "items", "kind"],
-        "additionalProperties": False,
-    }
-    assert adapters.gateway_schema(schema) == {
-        "type": "object",
-        "properties": {
-            "title": {"type": "string"},
-            "items": {"type": "array", "items": {"type": "integer"}},
-            "kind": {"enum": ["a", "b"]},
-        },
-        "required": ["title", "items", "kind"],
-        "additionalProperties": False,
-    }
-
-
-def test_gateway_calls_never_follow_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
-
-    def post(url: str, **kwargs: Any) -> Any:
-        seen.update(kwargs, url=url)
-        raise RuntimeError("stop before any network call")
-
-    monkeypatch.setattr(adapters.httpx2, "post", post)
-    spec = adapters.CallSpec(
-        kind="openai_compatible",
-        model_id="m",
-        base_url="https://gw.example.test/v1",
-        api_key="synthetic-test-key",
-        effort=None,
-        max_output_tokens=1000,
-        inference_geo=None,
-        allow_refusal_fallback=False,
-        timeout_seconds=5,
-    )
-    with pytest.raises(RuntimeError):
-        adapters.call_model(spec, system="s", prompt="p", schema={}, heuristic=dict)
-    assert seen["follow_redirects"] is False
-
-
 def _routed_model(client: TestClient) -> tuple[dict[str, Any], dict[str, Any]]:
     p = _provider(client)
     r = client.patch(f"{A}/providers/{p['id']}", headers=ADMIN, json={"is_enabled": True})
@@ -379,8 +390,8 @@ def _routed_model(client: TestClient) -> tuple[dict[str, Any], dict[str, Any]]:
         headers=ADMIN,
         json={"provider_id": p["id"], "model_id": "test-model", "display_name": "Test model"},
     ).json()
-    routed = client.put(f"{A}/routes/quality_check", headers=ADMIN, json={"model_pk": model["id"]})
-    _approve(client, routed.json()["id"])
+    [request] = _save(client, model_pk=model["id"]).json()["pending"]
+    assert _approve(client, request["id"]).status_code == 200
     return p, model
 
 
@@ -390,18 +401,13 @@ def test_routed_models_and_their_provider_cannot_be_deleted(
     p, model = _routed_model(db_client)
     r = db_client.delete(f"{A}/models/{model['id']}", headers=ADMIN)
     assert r.status_code == 409
-    assert "quality check" in r.text
+    assert "Quality Checking" in r.text
     r = db_client.delete(f"{A}/providers/{p['id']}", headers=ADMIN)
     assert r.status_code == 409
-    assert "Route those tasks elsewhere" in r.text
+    assert r.json()["error"]["details"]["can_confirm"] is False
 
-    # Once the task goes back to the local engine, both can go.
-    local = next(
-        m
-        for m in db_client.get(f"{A}/models", headers=ADMIN).json()
-        if m["model_id"] == "heuristic-v1"
-    )
-    db_client.put(f"{A}/routes/quality_check", headers=ADMIN, json={"model_pk": local["id"]})
+    # Once the task no longer uses it, both can go.
+    assert _save(db_client, model_pk=None).status_code == 200
     assert db_client.delete(f"{A}/models/{model['id']}", headers=ADMIN).status_code == 204
     assert db_client.delete(f"{A}/providers/{p['id']}", headers=ADMIN).status_code == 204
     assert all(x["id"] != p["id"] for x in db_client.get(f"{A}/providers", headers=ADMIN).json())
@@ -433,17 +439,7 @@ def test_deleting_a_provider_removes_its_models_and_cancels_pending_changes(
     assert _approve(db_client, enable["id"]).status_code == 409
 
 
-def test_local_engine_cannot_be_deleted_and_delete_needs_mfa(
-    db_client: TestClient, team: Any
-) -> None:
-    local = next(
-        p
-        for p in db_client.get(f"{A}/providers", headers=ADMIN).json()
-        if p["kind"] == "local_heuristic"
-    )
-    r = db_client.delete(f"{A}/providers/{local['id']}", headers=ADMIN)
-    assert r.status_code == 409
-    assert "local rules engine" in r.text
+def test_delete_needs_mfa(db_client: TestClient, team: Any) -> None:
     p = _provider(db_client)
     no_mfa = as_user("admin@example.test", mfa=False)
     assert db_client.delete(f"{A}/providers/{p['id']}", headers=no_mfa).status_code == 403

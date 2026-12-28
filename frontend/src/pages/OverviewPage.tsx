@@ -25,6 +25,7 @@ import { BackendStatusCard } from '../features/system/BackendStatusCard';
 import { endpoints } from '../shared/api/endpoints';
 import type { Dashboard, Task } from '../shared/api/types';
 import { useApi } from '../shared/api/useApi';
+import { useTasks } from '../shared/api/useTasks';
 import { EmptyState, Loadable, PanelHeader, StatusChip } from '../shared/ui/common';
 import { daysUntil, dueLabel } from '../shared/ui/dates';
 import { humanize, taskTitle } from '../shared/ui/format';
@@ -145,7 +146,7 @@ function Recent({ recent }: { recent: Dashboard['recent'] }) {
 function DashboardView() {
   const { devUser } = useSession();
   const dash = useApi(endpoints.dashboard, devUser ?? '');
-  const tasks = useApi(endpoints.tasks, devUser ?? '');
+  const tasks = useTasks(devUser);
   return (
     <Loadable state={dash}>
       {(d) => (

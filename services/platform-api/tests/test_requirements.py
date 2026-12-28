@@ -205,7 +205,7 @@ def test_changed_content_cannot_be_baselined(
         requirements.approve_baseline(db_session, SYSTEM_ACTOR, req["id"])
 
 
-def test_export_and_traceability(db_client: TestClient, team: Any) -> None:
+def test_trace_links(db_client: TestClient, team: Any) -> None:
     req = _requirement(db_client, team)
     story = _item(db_client, req, STORY)
     ac = _item(
@@ -225,18 +225,8 @@ def test_export_and_traceability(db_client: TestClient, team: Any) -> None:
         json={"from_item_id": ac["id"], "target_kind": "test_case", "target_ref": "TC-101"},
     )
     assert link.status_code == 201, link.text
-    rows = db_client.get(f"/api/v1/requirements/{req['id']}/traceability", headers=BA).json()
-    assert [(r["story_key"], r["criterion_key"], r["tests"], r["gap"]) for r in rows] == [
-        ("US-001", "AC-001", ["TC-101"], None),
-        ("US-002", None, [], "Story has no acceptance criteria"),
-    ]
-    md = db_client.get(f"/api/v1/requirements/{req['id']}/export?format=markdown", headers=BA)
-    assert md.status_code == 200
-    assert "### US-001 — Approve payroll batch" in md.text
-    assert "**AC-001** Given a batch" in md.text
-    spec = db_client.get(f"/api/v1/requirements/{req['id']}/export", headers=BA).json()
-    assert spec["format"] == "ai-sdlc.requirement-spec/v1"
-    assert len(spec["items"]) == 3
+    links = db_client.get(f"/api/v1/requirements/{req['id']}/trace-links", headers=BA).json()
+    assert [(t["from_item_id"], t["target_ref"]) for t in links] == [(ac["id"], "TC-101")]
 
 
 def test_business_objective_can_be_set_changed_and_cleared_after_creation(

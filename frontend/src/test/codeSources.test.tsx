@@ -58,6 +58,20 @@ describe('Source code section (GitHub only)', () => {
     expect(within(section).getByText('No repository connected yet.')).toBeInTheDocument();
   });
 
+  it('explains how the code is handled from the info icon, also to people who cannot connect', async () => {
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['project.view']);
+    const user = userEvent.setup();
+    renderApp('/projects/p1?tab=current-system');
+    const section = await screen.findByRole('region', { name: 'Source code' });
+    await user.click(within(section).getByRole('button', { name: 'How your code is handled' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Your source code is not saved' });
+    expect(within(dialog).getByText(/downloaded temporarily for one analysis, then deleted/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/^\.env files, private keys/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Images, videos/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
   it('shows the repository, branch, commits, analysis and files', async () => {
     vi.mocked(endpoints.repositories).mockResolvedValue([repository()]);
     const files = vi.spyOn(endpoints, 'snapshotFiles').mockResolvedValue({

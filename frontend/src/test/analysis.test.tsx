@@ -31,7 +31,7 @@ const finding = (id: string, kind: string, severity: string, title: string, ques
 const VIEW: AnalysisView = {
   run: {
     id: 'run1', status: 'succeeded', summary: 'Corporate users need to manage beneficiaries. The submission does not yet define roles.',
-    error: null, provider_kind: 'local_heuristic', model_id: 'heuristic-v1', prompt_version: 'analyst-v2',
+    error: null, provider_kind: 'gemini', model_id: 'gemini-test', prompt_version: 'analyst-v2',
     created_at: new Date().toISOString(), finished_at: new Date().toISOString(), sources: 3,
   },
   profile: {
@@ -114,7 +114,7 @@ describe('AI analysis screen', () => {
     renderApp('/requirements/r1?tab=analysis');
 
     expect(await screen.findByText(/does not yet define roles/)).toBeInTheDocument();
-    expect(screen.getByText('Requirement Analyst · Local rules')).toBeInTheDocument();
+    expect(screen.getByText('Requirement Analyst · AI')).toBeInTheDocument();
     expect(screen.getByText(/on 3 sources/)).toBeInTheDocument();
     expect(screen.getByText('AI analysis complete')).toBeInTheDocument();
     // No nested workspace tabs on this screen; the stepper uses the mock's stage names.

@@ -4,7 +4,7 @@ from fastapi import APIRouter, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from app.core.errors import ValidationFailedError
+from app.core.errors import ConflictError, ValidationFailedError
 from app.modules.identity import contracts as identity
 from app.modules.identity.contracts import CurrentActor, Permission
 from app.modules.projects import repository, service
@@ -27,6 +27,12 @@ class MemberIn(BaseModel):
 
     user_id: UUID
     project_roles: list[str] = Field(min_length=1, max_length=10)
+
+
+class MembersIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    members: list[MemberIn] = Field(min_length=1, max_length=50)
 
 
 class MemberOut(BaseModel):
@@ -130,6 +136,30 @@ def list_members(project_id: UUID, actor: CurrentActor, session: DbSession) -> l
         )
         for u, roles in identity.project_members(session, project_id)
     ]
+
+
+@router.post("/{project_id}/members", status_code=status.HTTP_201_CREATED)
+def add_members(
+    project_id: UUID, data: MembersIn, actor: CurrentActor, session: DbSession
+) -> list[MemberOut]:
+    """Add several people, each with their own roles: all of them, or none. Someone who is already
+    a member is refused, so their roles are never replaced by accident."""
+    service.get_visible(session, actor, project_id)
+    identity.require(session, actor, Permission.PROJECT_MANAGE, project_id)
+    ids = [m.user_id for m in data.members]
+    if len(set(ids)) != len(ids):
+        raise ValidationFailedError("The same person is listed twice")
+    for m in data.members:
+        _validate_roles(m.project_roles)
+    names = identity.get_users(session, ids)
+    already = [
+        names[i].display_name for i in ids if identity.is_project_member(session, i, project_id)
+    ]
+    if already:
+        raise ConflictError(f"Already in this project: {', '.join(already)}")
+    for m in data.members:
+        identity.upsert_member(session, actor, project_id, m.user_id, m.project_roles)
+    return list_members(project_id, actor, session)
 
 
 @router.put("/{project_id}/members")

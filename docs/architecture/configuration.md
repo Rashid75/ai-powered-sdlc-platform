@@ -18,7 +18,7 @@ See [ADR-0003](../adr/0003-configuration-and-secrets.md) for the decision record
    keys and credential files.
 2. **No secrets in the frontend.** Anything in a `VITE_*` variable is public.
 3. **No secrets in the database.** Runtime config refers to secrets **by name** (for example
-   `secret_ref = "ai/anthropic/api-key"`); the value is resolved from the secrets manager at use time.
+   `secret_ref = "AI_CLAUDE"`); the value is resolved from the secrets manager at use time.
 4. **No secrets or personal data in logs**, error messages or API responses.
 5. **Fail fast.** The application refuses to start if required configuration is missing or invalid.
 6. **One settings object per service**, injected as a dependency — no scattered `os.getenv` calls.
@@ -27,7 +27,7 @@ See [ADR-0003](../adr/0003-configuration-and-secrets.md) for the decision record
 ## Changing AI models
 
 Switching provider or model is a runtime configuration change in the `ai_providers` module
-(task type → model), with audit — not a code change. Provider credentials stay in the secrets
+(task → model and fallback), approved by a second administrator, with audit — not a code change. Provider credentials stay in the secrets
 manager and are reachable only by `ai_providers`.
 
 ## Data residency

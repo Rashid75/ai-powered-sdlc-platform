@@ -59,7 +59,6 @@ export const MORE_VIEWS: [string, string][] = [
   ['items', 'All requirement items'],
   ['ai', 'AI assistant runs'],
   ['versions', 'Versions & changes'],
-  ['trace', 'Traceability'],
 ];
 
 /** Older links (notifications, bookmarks) keep working. */
@@ -118,6 +117,8 @@ export interface TabProps {
   can: (permission: string) => boolean;
   /** Tell the page that questions changed (the stepper locks later stages until all are confirmed). */
   onQuestionsChanged?: () => void;
+  /** Nobody but the owner could review it, so sending it for review would be refused. */
+  noReviewer?: boolean;
 }
 
 /** Elicitation is complete only when every question is confirmed (or closed). Until then the

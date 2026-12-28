@@ -23,6 +23,7 @@ import { useState } from 'react';
 import { Link as RouterLink, useParams, useSearchParams } from 'react-router';
 
 import { usePageCrumbs } from '../app/layout/crumbs';
+import { ExportButton } from '../features/exports/ExportDialog';
 import { MembersSection } from '../features/projects/MembersSection';
 import { SourceCode } from '../features/codeSources/SourceCode';
 import { CurrentSystem } from '../features/projects/CurrentSystem';
@@ -103,14 +104,15 @@ function Requirements({ projectId, canManage }: { projectId: string; canManage: 
   );
   return (
     <Card>
-      <PanelHeader title="Requirements" action={
+      <PanelHeader title="Requirements" action={<Stack direction="row" spacing={1.5} sx={{ alignItems: 'center' }}>
+        {all > 0 && <ExportButton projectId={projectId} size="small" />}
         <TextField size="small" placeholder="Search by key or title" value={search} onChange={(e) => { setSearch(e.target.value); setPage(0); }}
           sx={{ width: { xs: 180, sm: 260 }, my: 1 }}
           slotProps={{
             htmlInput: { 'aria-label': 'Search requirements in this project' },
             input: { startAdornment: <InputAdornment position="start"><SearchOutlined fontSize="small" /></InputAdornment> },
           }} />
-      } />
+      </Stack>} />
       {(shown.length > 1 || status) && (
         <Stack direction="row" role="group" aria-label="Filter by status" sx={{ gap: 1, flexWrap: 'wrap', px: 2.5, py: 1.5, borderBottom: 1, borderColor: 'divider' }}>
           {chip(null, 'All', all)}

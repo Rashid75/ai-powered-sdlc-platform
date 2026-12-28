@@ -8,17 +8,12 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from app.shared import secrets
 
-Kind = Literal["local_heuristic", "anthropic", "openai_compatible"]
+Kind = Literal["anthropic", "openai", "gemini", "openai_compatible"]
 Classification = Literal["internal", "confidential", "restricted"]
-Task = Literal[
-    "requirement_analysis",
-    "answer_check",
-    "requirement_generation",
-    "quality_check",
-    "document_extraction",
-    "answer_synthesis",
-    "answer_assist",
-]
+# What a model can do, as far as the router needs to know: answer in a given JSON shape (every
+# task needs this) and take a temperature.
+Capability = Literal["structured_output", "temperature"]
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
 
 
@@ -73,6 +68,8 @@ class ProviderUpdate(_In):
     inference_geo: Annotated[str, StringConstraints(max_length=20)] | None = None
     is_enabled: bool | None = None
     notes: Annotated[str, StringConstraints(max_length=2000)] | None = None
+    # Needed to switch off a provider that tasks are using.
+    confirm_in_use: bool = False
 
     _ref = field_validator("secret_ref")(_check_ref)
     _https = field_validator("base_url")(_check_https)
@@ -99,28 +96,39 @@ class ProviderOut(BaseModel):
     target_host: str | None = None
     allowed_hosts: list[str] = []
     host_allowed: bool = False
+    # Last connection test (null: never tested).
+    tested_at: datetime | None = None
+    test_ok: bool | None = None
+    test_message: str | None = None
 
 
 class ModelIn(_In):
     provider_id: UUID
     model_id: Annotated[str, StringConstraints(min_length=2, max_length=100)]
     display_name: Name
-    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    effort: Effort | None = None
     max_output_tokens: int = Field(default=16000, ge=256, le=64000)
-    input_cost_per_mtok: Decimal = Field(default=Decimal(0), ge=0)
-    output_cost_per_mtok: Decimal = Field(default=Decimal(0), ge=0)
+    max_input_tokens: int | None = Field(default=None, ge=256)
+    capabilities: list[Capability] = ["structured_output"]
+    # USD per million tokens; null when not known, so costs are not shown as zero.
+    input_cost_per_mtok: Decimal | None = Field(default=None, ge=0)
+    output_cost_per_mtok: Decimal | None = Field(default=None, ge=0)
     allow_refusal_fallback: bool = False
     is_enabled: bool = True
 
 
 class ModelUpdate(_In):
     display_name: Name | None = None
-    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
+    effort: Effort | None = None
     max_output_tokens: int | None = Field(default=None, ge=256, le=64000)
+    max_input_tokens: int | None = Field(default=None, ge=256)
+    capabilities: list[Capability] | None = None
     input_cost_per_mtok: Decimal | None = Field(default=None, ge=0)
     output_cost_per_mtok: Decimal | None = Field(default=None, ge=0)
     allow_refusal_fallback: bool | None = None
     is_enabled: bool | None = None
+    # Needed to switch off a model that tasks are using.
+    confirm_in_use: bool = False
 
 
 class ModelOut(BaseModel):
@@ -132,25 +140,39 @@ class ModelOut(BaseModel):
     display_name: str
     effort: str | None
     max_output_tokens: int
-    input_cost_per_mtok: Decimal
-    output_cost_per_mtok: Decimal
+    max_input_tokens: int | None
+    capabilities: list[str]
+    input_cost_per_mtok: Decimal | None
+    output_cost_per_mtok: Decimal | None
     allow_refusal_fallback: bool
     is_enabled: bool
 
 
-class RouteIn(_In):
-    model_pk: UUID
-    is_enabled: bool = True
+class TaskIn(_In):
+    """The whole configuration of a task: what is left out goes back to its default."""
+
+    model_pk: UUID | None = None
+    fallback_model_pk: UUID | None = None
+    temperature: Decimal | None = Field(default=None, ge=0, le=2, decimal_places=2)
+    max_output_tokens: int | None = Field(default=None, ge=256, le=64000)
+    timeout_seconds: int = Field(default=60, ge=5, le=120)
+    retry_count: int = Field(default=1, ge=0, le=3)
+    is_active: bool = True
 
 
-class RouteOut(BaseModel):
-    task: str
-    model_pk: UUID
-    model_name: str
-    provider_name: str
-    provider_kind: str
-    max_classification: str
-    is_enabled: bool
+class TaskOut(BaseModel):
+    key: str
+    name: str
+    description: str
+    # What the task covers; empty when nothing in the platform uses it yet.
+    steps: list[str]
+    model_pk: UUID | None
+    fallback_model_pk: UUID | None
+    temperature: Decimal | None
+    max_output_tokens: int | None
+    timeout_seconds: int
+    retry_count: int
+    is_active: bool
 
 
 class BudgetIn(_In):
@@ -159,19 +181,36 @@ class BudgetIn(_In):
 
 
 class UsageRow(BaseModel):
+    """Attempts of one step on one model."""
+
     task: str
+    step: str
+    provider_name: str
     provider_kind: str
     model_id: str
     calls: int
+    succeeded: int
+    failed: int
+    fallback_calls: int
     input_tokens: int
     output_tokens: int
+    # Known costs only; unpriced_calls used tokens on a model without a price.
     cost_usd: Decimal
-    blocked_or_failed: int
+    unpriced_calls: int
+    avg_latency_ms: int | None
 
 
 class UsageSummary(BaseModel):
+    """This month. An execution is one request, whatever its number of attempts."""
+
     month_tokens: int
     monthly_token_limit: int | None
+    executions: int
+    succeeded: int
+    failed: int
+    used_fallback: int
+    # Of successful executions, retries and fallback included.
+    avg_duration_ms: int | None
     rows: list[UsageRow]
 
 
@@ -191,6 +230,13 @@ class ChangeRequestOut(BaseModel):
     decided_by_name: str | None = None
     decided_at: datetime | None
     decision_note: str | None
+
+
+class TaskSaved(BaseModel):
+    """What applies now, and the model changes that wait for a second administrator."""
+
+    task: TaskOut
+    pending: list[ChangeRequestOut]
 
 
 class DecisionNoteIn(_In):

@@ -180,18 +180,35 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     ]);
     const user = userEvent.setup();
     renderApp('/requirements/r1?tab=questions');
-    const filters = await screen.findByRole('search', { name: 'Filter questions' });
+    let filters = await screen.findByRole('search', { name: 'Filter questions' });
     const board = () => screen.getAllByRole('button', { name: /^Open Q-/ }).map((b) => b.getAttribute('aria-label'));
+    // It opens on the signed-in person's own questions; anyone's are one click away.
+    expect(within(filters).getByRole('switch', { name: 'Mine and my reviews' })).toBeChecked();
+    expect(within(filters).getByRole('combobox', { name: 'Assigned to' })).toHaveTextContent('Me, and my reviews');
+    expect(board()).toEqual(['Open Q-02']);
+    await user.click(within(filters).getByRole('button', { name: 'Clear' }));
     expect(board()).toEqual(['Open Q-01', 'Open Q-02', 'Open Q-03']);
+    // Choosing someone else switches "Mine and my reviews" off.
+    await user.click(within(filters).getByRole('switch', { name: 'Mine and my reviews' }));
+    await user.click(within(filters).getByRole('combobox', { name: 'Assigned to' }));
+    await user.click(screen.getByRole('option', { name: 'Sam Secure' }));
+    expect(within(filters).getByRole('switch', { name: 'Mine and my reviews' })).not.toBeChecked();
+    expect(board()).toEqual(['Open Q-01', 'Open Q-03']);
+    // The choice is still there after opening a question and coming back.
+    await user.click(screen.getByRole('button', { name: 'Open Q-01' }));
+    await user.click(await screen.findByRole('tab', { name: 'Elicitation' }));
+    await waitFor(() => expect(board()).toEqual(['Open Q-01', 'Open Q-03']));
+    await user.click(within(screen.getByRole('search', { name: 'Filter questions' })).getByRole('button', { name: 'Clear' }));
+    filters = screen.getByRole('search', { name: 'Filter questions' });
 
     await user.type(within(filters).getByRole('textbox', { name: 'Search questions' }), 'currenc');
     expect(board()).toEqual(['Open Q-01']);
     expect(within(filters).getByText('Showing 1 of 3')).toBeInTheDocument();
     await user.click(within(filters).getByRole('button', { name: 'Clear' }));
 
-    await user.click(within(filters).getByRole('switch', { name: 'Assigned to me' }));
+    await user.click(within(filters).getByRole('switch', { name: 'Mine and my reviews' }));
     expect(board()).toEqual(['Open Q-02']);
-    await user.click(within(filters).getByRole('switch', { name: 'Assigned to me' }));
+    await user.click(within(filters).getByRole('switch', { name: 'Mine and my reviews' }));
 
     await user.click(within(filters).getByRole('combobox', { name: 'Due' }));
     await user.click(screen.getByRole('option', { name: 'Overdue' }));
@@ -201,6 +218,26 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     expect(board()).toEqual(['Open Q-02']);
     // Progress counts still describe every question, not just the filtered ones.
     expect(screen.getByText('1 of 3 answered')).toBeInTheDocument();
+  });
+
+  it('starts on what is mine to answer or to review, and marks what waits for my review', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([
+      question('q1', 'Q-01', 'confirmed', { owner_id: 'u-ba', owner_name: 'Bilal Analyst' }),
+      question('q2', 'Q-02', 'answered', { confirmer_id: 'u-ba', confirmer_name: 'Bilal Analyst' }),
+      question('q3', 'Q-03', 'answered', { confirmer_id: 'u-qa', confirmer_name: 'Quinn Tester' }),
+      question('q4', 'Q-04', 'open', { confirmer_id: 'u-ba', confirmer_name: 'Bilal Analyst' }),
+    ]);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery');
+    const filters = await screen.findByRole('search', { name: 'Filter questions' });
+    const board = () => screen.getAllByRole('button', { name: /^Open Q-/ }).map((b) => b.getAttribute('aria-label'));
+    // Q-03 waits for Quinn and Q-04 is still being answered.
+    expect(board()).toEqual(['Open Q-02', 'Open Q-01']);
+    await user.click(within(filters).getByRole('button', { name: 'Clear' }));
+    expect(board()).toHaveLength(4);
+    expect(screen.getAllByText('Waiting for your review')).toHaveLength(1);
+    expect(within(screen.getByRole('button', { name: 'Open Q-02' })).getByText('Waiting for your review')).toBeInTheDocument();
   });
 
   it('adds a question on the board and sends it straight to the chosen person', async () => {
@@ -426,6 +463,33 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     expect(within(screen.getByRole('tablist', { name: 'Requirement stages' })).getByRole('tab', { name: 'Consolidate' })).toBeDisabled();
   });
 
+  it('opens the question itself from its notification, as it is now, even when it is already open', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']); // Bilal owns the requirement
+    let status = 'open';
+    vi.spyOn(endpoints, 'questions').mockImplementation(() => Promise.resolve([
+      question('q1', 'Q-01', 'open'),
+      question('q2', 'Q-02', status, status === 'open' ? {} : {
+        answers: [{ id: 'a1', author_name: 'Sam Secure', body: 'Above SAR 50,000.', is_accepted: false, created_at: '2026-12-16T10:00:00Z' }],
+      }),
+    ]));
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'readNotification').mockResolvedValue(undefined as never);
+    vi.spyOn(endpoints, 'notifications').mockResolvedValue({
+      items: [{ id: 'n1', title: 'CBP-REQ-008 Q-02 is ready for review', body: null, link: '/requirements/r1?tab=questions&q=q2', read_at: null, created_at: '2026-12-16T10:00:00Z' }],
+      total: 1, unread: 1, limit: 20, offset: 0,
+    });
+    const user = userEvent.setup();
+    const { router } = renderApp('/requirements/r1?tab=questions&q=q2');
+    expect(await screen.findByText(/Question Q-02\?/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Draft final answer with AI' })).not.toBeInTheDocument();
+
+    status = 'answered'; // Sam sends it for review while the page is open.
+    await user.click(await screen.findByRole('button', { name: 'Notifications, 1 unread' }));
+    await user.click(await screen.findByRole('button', { name: /Q-02 is ready for review/ }));
+    expect(router.state.location.search).toBe('?tab=questions&q=q2');
+    expect(await screen.findByRole('button', { name: 'Draft final answer with AI' })).toBeInTheDocument();
+  });
+
   it('lets the requirement owner ask the AI for a draft of a question sent for review', async () => {
     signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']); // Bilal owns the requirement
     vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q2', 'Q-02', 'answered', {
@@ -595,6 +659,40 @@ describe('Discovery board and question page (mocks 08, 10)', () => {
     expect(await screen.findByRole('button', { name: 'Submit answer' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Send for review' }));
     expect(send).toHaveBeenCalledWith('r1', 'q1');
+  });
+
+  it('asks before a test answer is submitted, and lets the person go back or continue', async () => {
+    signIn(me('u-sec', 'Sam Secure'), ['question.answer']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q1', 'Q-01', 'open')]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const answer = vi.spyOn(endpoints, 'answer').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q1');
+
+    await user.type(await screen.findByRole('textbox', { name: 'Answer' }), 'tesfasdfds');
+    await user.click(screen.getByRole('button', { name: 'Submit answer' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Is this the real answer?' })).getByRole('button', { name: 'Go back and edit' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(answer).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Submit answer' }));
+    await user.click(await screen.findByRole('button', { name: 'Submit anyway' }));
+    expect(answer).toHaveBeenCalledWith('r1', 'q1', 'tesfasdfds', '', false);
+  });
+
+  it('asks before a test answer is confirmed, and lets the reviewer continue', async () => {
+    signIn(me('u-ba', 'Bilal Analyst'), ['stakeholder.manage']);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([question('q2', 'Q-02', 'answered', {
+      final_draft: 'test', final_draft_open_points: [], final_draft_contradictions: [], final_draft_at: '2026-12-18T10:00:00Z',
+    })]);
+    vi.spyOn(endpoints, 'comments').mockResolvedValue([]);
+    const confirm = vi.spyOn(endpoints, 'confirmQuestion').mockResolvedValue({} as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=discovery&q=q2');
+
+    await user.click(await screen.findByRole('button', { name: 'Confirm question' }));
+    expect(confirm).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Confirm anyway' }));
+    expect(confirm).toHaveBeenCalledWith('r1', 'q2', 'test');
   });
 
   it('lets the requirement owner save their own answer as final, with no review', async () => {

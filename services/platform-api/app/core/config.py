@@ -102,7 +102,10 @@ class Settings(BaseSettings):
 
     # AI runs: hard ceilings that no database configuration can raise.
     ai_max_input_chars: int = 60_000
-    ai_request_timeout_seconds: int = 60
+    # One attempt at a model call, and all attempts of one request together (retries and the
+    # fallback). The second stays under agents.runner.STALE_AFTER.
+    ai_request_timeout_seconds: int = 120
+    ai_total_timeout_seconds: int = 240
 
     @field_validator("github_app_id")
     @classmethod

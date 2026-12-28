@@ -170,7 +170,7 @@ function Screen({ reviews, items, members, refresh, ...props }: {
                 {stories.map((s) => (
                   <ListItem key={s.id} divider secondaryAction={<StatusChip value={s.confirmation_state} />}>
                     <ListItemText primary={`${s.key} · ${s.title}`}
-                      secondary={`${items.filter((i) => i.parent_id === s.id).length} acceptance criteria`} />
+                      secondary={`${items.filter((i) => i.item_type === 'acceptance_criterion' && i.parent_id === s.id).length} acceptance criteria`} />
                   </ListItem>
                 ))}
               </List>

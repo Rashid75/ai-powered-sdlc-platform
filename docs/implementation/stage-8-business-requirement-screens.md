@@ -22,7 +22,7 @@ in the UI but are not implemented yet; every stage can be completed without them
 | 8 Approve | 20 | Approval gate and sign-off status | Request sign-off |
 | 9 Handoff | 21, 25 | Locked baseline contents, package checklist, next step | Hand off package |
 
-Supporting views that are not stages (documents, versions, traceability, export) move into a
+Supporting views that are not stages (documents, versions, export) move into a
 "More" menu on the requirement header.
 
 ## Stakeholder roles — kept to what the business requirement phase needs
@@ -65,7 +65,7 @@ No AI step approves, confirms or signs anything.
   - The assignee of an open question gets a notification ("due date is now …").
   - The audit records the old and new dates.
   - A reviewer can still set a "respond by" date when raising a question at Validate.
-- **Elicitation filters:** a bar above the board narrows the three columns by text (key or question), assignee (including Unassigned), **Assigned to me**, section, mandatory or optional, and due date (overdue, due in 7 days, no due date). It shows "Showing N of M" with Clear. The progress line still counts every question.
+- **Elicitation filters:** a bar above the board narrows the three columns by text (key or question), assignee (including Unassigned), **Assigned to me**, section, mandatory or optional, and due date (overdue, due in 7 days, no due date). The board opens on the signed-in person's own questions, or on everyone's when they have none in this requirement; a choice is kept while they open questions and come back. It shows "Showing N of M" with Clear. The progress line still counts every question.
 - Filtering runs in the browser, because the board already holds every question of the requirement. No new endpoint is needed.
 
 ## Deleting a project (added 2026-12-21)
@@ -113,7 +113,7 @@ No AI step approves, confirms or signs anything.
 | Change | Where |
 |---|---|
 | Migration **0017**: every active template gets a new version with the shorter role lists; old versions are deactivated, not edited | `alembic/versions/0017_simplify_stakeholder_roles.py` |
-| `PHASE_ROLES`, `responsibility()`; only phase roles can be assigned (422 otherwise); AI suggestions outside them are dropped; the heuristic suggests one person per role | `stakeholders/service.py`, `stakeholders/contracts.py`, `agents/heuristics.py` |
+| `PHASE_ROLES`, `responsibility()`; only phase roles can be assigned (422 otherwise); AI suggestions outside them are dropped | `stakeholders/service.py`, `stakeholders/contracts.py` |
 | Stakeholder overview adds responsibility, question count and respond-by per person, and the template policy | `GET /requirements/{id}/stakeholders` |
 | "Send questions": keep mandatory + ticked people, give each draft an owner (suggested role → BA → owner), send | `POST /requirements/{id}/stakeholders/send-questions` |
 | In-app reminders and escalation (email/Teams later) | `POST /requirements/{id}/questions/remind` |
@@ -122,10 +122,11 @@ No AI step approves, confirms or signs anything.
 | Gate check "All required reviews approved"; fails if content changed after review (content hash) | `workflows/service.py` `_reviews_check`, `requirements.content_hash` |
 | Sign-off counting ignores review-round rows; edits are blocked during review as well as sign-off | `workflows/service.py`, `requirements/service.py` |
 | My tasks show "Review …" separately from "Sign off …" | `dashboard/api.py` |
+| My tasks show "Review <name>'s answer to Q-…" to the person who confirms it, until it is confirmed or reopened. The elicitation board marks those cards "Waiting for your review" and includes them in its starting filter (added 2026-12-27) | `dashboard/api.py`, `DiscoveryScreen.tsx` |
 
 ### Frontend
 
-One screen per stage under `features/requirements/stages/` (`IntakeScreen`, `StakeholdersScreen`, `DiscoveryScreen` + `QuestionPage`, `ConsolidateScreen`, `GenerateScreen`, `ValidateScreen`, `ApproveScreen`, `HandoffScreen`; AI analysis kept as `AnalysisScreen`). The nested workspace tabs are gone. With no `?tab=` the page opens the current stage; old links (`overview`, `questions`, `approval`) still work. Breadcrumb "Requirements / REQ-xxx / Stage". Documents, all items, AI runs, versions and traceability are in **More**. Each screen's main action records the forward stage move with a reason (audited); none can reach approval or handoff.
+One screen per stage under `features/requirements/stages/` (`IntakeScreen`, `StakeholdersScreen`, `DiscoveryScreen` + `QuestionPage`, `ConsolidateScreen`, `GenerateScreen`, `ValidateScreen`, `ApproveScreen`, `HandoffScreen`; AI analysis kept as `AnalysisScreen`). The nested workspace tabs are gone. With no `?tab=` the page opens the current stage; old links (`overview`, `questions`, `approval`) still work. Breadcrumb "Requirements / REQ-xxx / Stage". Documents, all items, AI runs and versions are in **More**. Each screen's main action records the forward stage move with a reason (audited); none can reach approval or handoff.
 
 ## Elicitation must be complete before Consolidate (added 2026-12-16)
 
@@ -136,14 +137,17 @@ One screen per stage under `features/requirements/stages/` (`IntakeScreen`, `Sta
 
 ## Project members (added 2026-12-16)
 
-- The project page has a **Members** section: everyone sees who is in the project and their roles. Anyone with `project.manage` (project manager, product owner, administrator) can add a person from the directory, change their roles, or remove them. The roles offered are project manager plus the six phase roles; roles from later phases that a person already holds are kept when their roles are edited. An info note lists the phase roles nobody holds yet.
+- The project page has a **Members** section: everyone sees who is in the project and their roles. Anyone with `project.manage` (project manager, product owner, administrator) can add people from the directory, change their roles, or remove them. The roles offered are project manager plus the six phase roles; roles from later phases that a person already holds are kept when their roles are edited. An info note lists the phase roles nobody holds yet.
+- **Several at once (2026-12-27):** "+ Add members" lists the directory with tick boxes and a search over name, email and job title. Each ticked person gets their own roles; the role their job title suggests is chosen to start with and can be changed. `POST /projects/{id}/members` (at most 50 people) adds all of them or none, and refuses someone who is already a member instead of replacing their roles. Removing someone now asks first.
 - Uses the existing endpoints `PUT/DELETE /projects/{id}/members` and `GET /users/directory` (name, email, job title only). Every change is audited (`project.member_added`, `project.member_updated`, `project.member_removed`).
 - New guard: the last project manager or product owner can no longer lose that role through an edit (409); removing them was already blocked.
 - The **Add stakeholder** dialog now asks for the role first and lists the people who hold it, then everyone else. If nobody holds the role, it links to the project's members.
 - Stakeholders with roles outside the phase (added before the roles were narrowed) are hidden on the stakeholder screen and dropped when questions are sent.
-- The dev user switcher lists only people holding a phase role, plus the administrator. "New requirement" was removed from the sidebar; it is started from a project page.
+- The dev user switcher lists only people holding a phase role in a project, plus project managers (on the platform or in a project) and administrators. "New requirement" was removed from the sidebar; it is started from a project page.
 
 ## AI providers admin screen (added 2026-12-17)
+
+> Reworked on 2026-12-26: models are chosen for five tasks, each with an optional fallback; Gemini, Claude and OpenAI are provider types; connections can be tested; the offline rules engine is gone. See [stages 4–5](stage-4-5-ai-and-agents.md). The list below describes the first version.
 
 - New page **AI providers** (`/admin/ai`), shown in the sidebar only to people with `ai.configure` (administrators). It uses the existing admin API from stage 4–5; no backend change.
 - Sections:
@@ -163,7 +167,7 @@ One screen per stage under `features/requirements/stages/` (`IntakeScreen`, `Sta
 ## Deleting AI providers and models (added 2026-12-18)
 
 - `DELETE /api/v1/admin/ai/providers/{id}` and `DELETE /api/v1/admin/ai/models/{id}` return 204. They need `ai.configure` and MFA, like every AI admin change.
-- **Refused (409)** while a task is routed to the model, or to any model of the provider ("Route those tasks elsewhere first"). The local rules engine can never be deleted, because it is the fallback for every task.
+- **Refused (409)** while a task is routed to the model, or to any model of the provider ("Route those tasks elsewhere first").
 - Deleting a provider deletes its models. Pending four-eyes requests for the provider or its models are cancelled with a reason.
 - Each deletion is audited (`ai_provider.deleted` or `ai_model.deleted`) with a snapshot: name, kind, address, secret reference name and model IDs. The secret value is never stored or logged.
 - Usage records keep the provider kind and model name as text, so cost and usage history survive a deletion.
@@ -180,11 +184,11 @@ Matches the supplied Intake design. The sidebar is unchanged.
   - Breadcrumb trail on the left. Pages set their own trail with `usePageCrumbs` (`app/layout/crumbs.ts`), for example 📁 › REQ-012 › Intake.
   - On the right: **Search**, then the **notifications bell**, then the dev sign-in badge and user switcher, which are unchanged.
   - Search looks up requirements by key or title, only in projects the person can open.
-  - The bell shows the latest 20 notifications, marks them read, and opens their links.
+  - The bell shows the latest 20 notifications, marks them read, and opens their links. A notification about a question (sent to you, ready for review, reopened, reminder, escalation, new due date, or a mention in its discussion) opens that question's page, freshly loaded (2026-12-27).
 - **Requirement header** (`WorkspaceHeader.tsx`):
   - Key, status pill, baseline-locked chip, title, and a "type · priority · owner" line.
   - **View audit trail** opens Versions & changes.
-  - **Export baseline** (or Export draft) downloads the Markdown export.
+  - **Export** opens the export dialog (see [exports.md](exports.md)).
   - **⋯** opens the extra views.
 - **Requirement lifecycle:** a card with nine segmented stage bars (done ✓, current in indigo, locked 🔒) and an "N of 9 stages complete" summary. Stage locks are unchanged.
 - **Stage header:** "Stage N of 9", the stage name with a Complete / In progress / Locked chip, its purpose, and a **Next stage** button that is disabled while that stage is locked.
@@ -211,7 +215,7 @@ Matches the supplied Intake design. The sidebar is unchanged.
 - **Documents are attached here** (added 2026-12-20), in both Free text and Form; the separate "Upload document" card was removed. With a file attached the main button is **Next: review document**. It opens `?tab=review`: every statement found is ticked, and **Accept and run AI analysis** accepts the ticked ones and starts the analysis. Unticked statements stay pending in Source documents and are not analysed. A failed reading shows its reason and **Try again**. Source documents (More menu) is for adding files later and for looking back. Intake leads to the same review, and AI analysis warns, while statements are still waiting before the first run.
 - Screen (mock 03): a dummy-data warning, an optional title (left empty, the first sentence becomes the title, shortened to 80 characters), priority, a free-text description with a character count, and "Add more detail" chips (Who uses it, Approval rules, Limits, Why it matters, If something fails). Each chip adds a prompt line to the text.
 - **Description check:** shows who / what / why / rules as "Found" or "AI will ask", updated as you type.
-- **Requirement type is suggested, not asked for:** "Looks like: Payment / payroll workflow" with a **Change** link. The type is still needed, because it picks the template (mandatory sections, question bank, sign-off roles). The AI analysis then confirms it.
+- **Requirement type is suggested, not asked for:** "Looks like: New feature" with a **Change** link. The type is still needed, because it picks the template (mandatory sections, question bank, sign-off roles). The AI analysis then confirms it.
 - Both checks are fixed keyword rules in the browser (`features/requirements/freeTextRules.ts`). Nothing typed is sent to an AI provider until the person presses **Analyse with AI**, which creates the requirement (`intake_channel: free_text`) and starts the analysis, exactly as the form's submit does.
 - No backend or migration change: the API already accepted `free_text` and chose the template from the type.
 
@@ -247,12 +251,12 @@ Why: an administrator account that could edit a provider's address could otherwi
 - A delivery tool (Jira was removed on 2026-12-20; the panel and package line say "Not connected").
 - Schedule workshop / Escalate to workshop (disabled, "Coming in a later phase").
 - Email and Teams delivery of questions and reminders (in-app notifications only).
-- Attach evidence on an answer, Export PDF (Markdown export works).
+- Attach evidence on an answer.
 - AI-proposed conflict resolution (mock 12): the BA chooses a position and records a rationale; no agent proposes one yet.
 
 ## Known limitation
 
-The local rules engine (no approved model) does not turn confirmed answers into section-tagged rules, so the quality check can report mandatory sections as uncovered until the BA adds rules. A configured model, or a later heuristic change, closes this.
+AI help needs a model approved for the project's data level. Without one, the AI steps show an error and the work is done by hand.
 
 ## Checks (2026-12-17, after AI provider hardening)
 
@@ -273,4 +277,19 @@ The local rules engine (no approved model) does not turn confirmed answers into 
 - **Security:** approvals stay human-only. The review round needs `review.submit` and the assigned reviewer; sign-off still needs `requirement.approve`, the template role, MFA and maker-checker (owner cannot approve; one person signs for one role). Content is frozen during review and sign-off, and a review stops counting if the content hash changes. No AI step confirms, approves or signs.
 - **Data residency / cross-border:** no new external calls. Jira, calendar, email and Teams are deliberately not connected; when they are, each needs a residency and DPA review (KSA/UAE/Bahrain) before enabling.
 - **Required controls / approvals:** review migrations 0017–0019 before any shared environment; set `APP_SECRET_HOSTS_<REF>` with every AI key and keep at least two administrators with MFA; confirm the six phase roles and per-template approval roles with Compliance; approve each external integration separately later.
-- **Residual risk:** Low for this change. Medium for the local rules engine's quality signal (see the known limitation): the gate stays strict, so the risk is friction, not a weaker control.
+- **Residual risk:** Low for this change. Medium for the quality signal, which depends on the chosen model: the gate stays strict, so the risk is friction, not a weaker control.
+
+## Nobody can review: said early (added 2026-12-27)
+
+The owner never reviews or signs off their own requirement, so a requirement whose owner is the only
+approver used to fail only at "Send for review". Now:
+
+- **Project members** and the **Add members** dialog say when a role that every template needs for
+  sign-off (product owner) is held by nobody, or by one person only.
+- From **Stakeholders** to **Approve**, a warning says who is missing and offers the fix: add another
+  approver as a stakeholder, change the owner, or open the project members (`reviewerCheck.ts`).
+- **Generate**: "Send for review" is off while nobody could review.
+- **Change owner** is in the requirement's More menu. It needs `requirement.edit`, is audited, and
+  notifies the new owner.
+- Sign-off is requested only from people who hold the role in the project. If the owner is the only
+  one assigned, the project's other holders are asked.

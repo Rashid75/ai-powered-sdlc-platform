@@ -69,6 +69,11 @@ def _link(req_id: UUID, tab: str) -> str:
     return f"/requirements/{req_id}?tab={tab}"
 
 
+def question_link(req_id: UUID, question_id: UUID) -> str:
+    """The page of one question, so a notification opens what it is about and not the board."""
+    return f"{_link(req_id, 'questions')}&q={question_id}"
+
+
 def _req(
     session: Session, actor: Actor, req_id: UUID, perm: Permission | None = None
 ) -> RequirementSummary:
@@ -532,7 +537,7 @@ def update_question(
             [q.owner_id],
             kind="question.due_changed",
             title=f"{req.key} {q.key}: due date is now {due}",
-            link=_link(req.id, "questions"),
+            link=question_link(req.id, q.id),
             project_id=req.project_id,
             entity_type="question",
             entity_id=q.id,
@@ -571,7 +576,7 @@ def _notify_question(session: Session, actor: Actor, req: RequirementSummary, q:
             [q.owner_id],
             kind="question.assigned",
             title=f"{req.key} {q.key}: your input is needed{due}",
-            link=_link(req.id, "questions"),
+            link=question_link(req.id, q.id),
             project_id=req.project_id,
             entity_type="question",
             entity_id=q.id,
@@ -764,32 +769,23 @@ def assist_answer(
     lines = [f"Requirement {req.key}: {req.title}", f"Description: {req.description}"]
     if req.business_objective:
         lines.append(f"Business objective: {req.business_objective}")
-    question, _ = _final_answer_context(session, req, q)
-    lines.append(question)
+    lines.append(_final_answer_context(session, req, q))
     if q.options:
         lines.append("Options: " + "; ".join(q.options))
     lines.append(f"The person's notes: {data.notes or '(none)'}")
     project = projects.get_project(session, req.project_id)
 
-    def heuristic() -> dict[str, Any]:
-        # Offline fallback: the person's notes as written, or one gap to fill.
-        if data.notes:
-            return {"answer": data.notes, "needs_your_input": []}
-        gap = f"[confirm: your answer to {q.text[:200]}]"
-        return {"answer": gap, "needs_your_input": ["Write your answer in place of the gap"]}
-
-    result = ai.generate(
+    result = ai.execute(
         session,
         settings,
         actor,
-        task="answer_assist",
+        task_key="requirement_analysis",
+        step="answer_assist",
         project_id=req.project_id,
         classification=project.data_classification if project else "restricted",
         system=ANSWER_ASSIST_SYSTEM,
         prompt=f"<context>\n{chr(10).join(lines)}\n</context>",
-        schema=AnswerAssistAI.model_json_schema(),
-        heuristic=heuristic,
-        agent_run_id=None,
+        output_model=AnswerAssistAI,
     )
     draft = AnswerAssistAI.model_validate(result.output)
     # Every gap left in the text must be listed, even if the AI forgot to.
@@ -809,6 +805,7 @@ def assist_answer(
         metadata={
             "provider_kind": result.provider_kind,
             "model_id": result.model_id,
+            "fallback_used": result.fallback_used,
             "from_notes": bool(data.notes),
             "gaps": len(needs),
         },
@@ -872,7 +869,7 @@ def send_for_review(session: Session, actor: Actor, req_id: UUID, question_id: U
         list({confirmer_of(q, req.owner_id), q.sent_by or q.created_by}),
         kind="question.answered",
         title=f"{req.key} {q.key} is ready for review",
-        link=_link(req.id, "questions"),
+        link=question_link(req.id, q.id),
         project_id=req.project_id,
         entity_type="question",
         entity_id=q.id,
@@ -913,9 +910,7 @@ def _set_final(q: Question, actor: Actor, text: str, *, ai_drafted: bool) -> Non
     q.status, q.updated_by = "confirmed", actor.id
 
 
-def _final_answer_context(
-    session: Session, req: RequirementSummary, q: Question
-) -> tuple[str, list[Answer]]:
+def _final_answer_context(session: Session, req: RequirementSummary, q: Question) -> str:
     """The question, its answers with their replies, and the discussion, as prompt context."""
     answers = answers_for(session, [q.id]).get(q.id, [])
     replies = list(
@@ -950,7 +945,7 @@ def _final_answer_context(
                 lines.append(f"  Reply to answer {n} by {who(c.author_id)}: {c.body}")
     for c in discussion:
         lines.append(f"Discussion, {who(c.author_id)}: {c.body}")
-    return "\n".join(lines), answers
+    return "\n".join(lines)
 
 
 def draft_final_answer(
@@ -965,29 +960,20 @@ def draft_final_answer(
     )
     if q.status != "answered":
         raise BusinessRuleError(f"{q.key} has not been sent for review yet")
-    context, answers = _final_answer_context(session, req, q)
+    context = _final_answer_context(session, req, q)
     project = projects.get_project(session, req.project_id)
 
-    def heuristic() -> dict[str, Any]:
-        # Offline fallback: the answers as given, for the person to edit.
-        return {
-            "final_answer": "\n\n".join(a.body for a in answers)[:5000],
-            "open_points": [],
-            "contradictions": [],
-        }
-
-    result = ai.generate(
+    result = ai.execute(
         session,
         settings,
         actor,
-        task="answer_synthesis",
+        task_key="requirement_analysis",
+        step="answer_synthesis",
         project_id=req.project_id,
         classification=project.data_classification if project else "restricted",
         system=FINAL_ANSWER_SYSTEM,
         prompt=f"<context>\n{context}\n</context>",
-        schema=FinalAnswerAI.model_json_schema(),
-        heuristic=heuristic,
-        agent_run_id=None,
+        output_model=FinalAnswerAI,
     )
     draft = FinalAnswerAI.model_validate(result.output)
     q.final_draft = draft.final_answer
@@ -1008,6 +994,7 @@ def draft_final_answer(
         metadata={
             "provider_kind": result.provider_kind,
             "model_id": result.model_id,
+            "fallback_used": result.fallback_used,
             "open_points": len(draft.open_points),
             "contradictions": len(draft.contradictions),
         },
@@ -1135,7 +1122,7 @@ def reopen(
             kind="question.reopened",
             title=f"{req.key} {q.key} was reopened for you"[:200],
             body=reason,
-            link=_link(req.id, "questions"),
+            link=question_link(req.id, q.id),
             project_id=req.project_id,
             entity_type="question",
             entity_id=q.id,
@@ -1202,7 +1189,7 @@ def run_reminders(
             [q.owner_id] if q.owner_id else [],
             kind="question.reminder",
             title=f"Reminder: {req.key} {q.key} is overdue",
-            link=_link(req.id, "questions"),
+            link=question_link(req.id, q.id),
             project_id=req.project_id,
             entity_type="question",
             entity_id=q.id,
@@ -1217,7 +1204,7 @@ def run_reminders(
                 [req.owner_id, *[m.id for m in managers]],
                 kind="question.escalated",
                 title=f"Escalation: {req.key} {q.key} is still unanswered",
-                link=_link(req.id, "questions"),
+                link=question_link(req.id, q.id),
                 project_id=req.project_id,
                 entity_type="question",
                 entity_id=q.id,
@@ -1263,7 +1250,7 @@ def remind(
                 [req.owner_id, *managers],
                 kind="question.escalated",
                 title=f"Escalation: {req.key} {q.key} is still unanswered",
-                link=_link(req.id, "questions"),
+                link=question_link(req.id, q.id),
                 project_id=req.project_id,
                 entity_type="question",
                 entity_id=q.id,
@@ -1279,7 +1266,7 @@ def remind(
                 [q.owner_id] if q.owner_id else [],
                 kind="question.reminder",
                 title=f"Reminder: {req.key} {q.key} is waiting for your answer",
-                link=_link(req.id, "questions"),
+                link=question_link(req.id, q.id),
                 project_id=req.project_id,
                 entity_type="question",
                 entity_id=q.id,
@@ -1531,13 +1518,17 @@ def add_comment(session: Session, actor: Actor, req_id: UUID, data: CommentIn) -
     session.add(c)
     session.flush()
     if mentions:
+        # A comment on a question or on one of its answers is shown on the question's page.
+        answer = session.get(Answer, entity_id) if data.entity_type == "answer" else None
+        question_id = answer.question_id if answer else entity_id
+        on_question = data.entity_type in ("question", "answer")
         notifications.notify(
             session,
             actor,
             mentions,
             kind="comment.mention",
             title=f"{actor.display_name} mentioned you on {req.key}",
-            link=_link(req.id, "comments"),
+            link=question_link(req.id, question_id) if on_question else _link(req.id, "comments"),
             project_id=req.project_id,
             entity_type="comment",
             entity_id=c.id,

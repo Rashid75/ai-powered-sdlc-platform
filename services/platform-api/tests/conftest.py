@@ -7,12 +7,13 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
+from sqlalchemy import Engine, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings
 from app.main import create_app
-from tests import db_support
+from app.modules.policies.models import Template
+from tests import db_support, fake_ai
 
 
 @pytest.fixture(autouse=True)
@@ -60,11 +61,19 @@ def db_engine() -> Iterator[Engine]:
 
 
 @pytest.fixture
-def db_session(db_engine: Engine) -> Iterator[Session]:
-    """A session whose work is always rolled back, even if the code under test commits."""
+def db_session(db_engine: Engine, monkeypatch: pytest.MonkeyPatch) -> Iterator[Session]:
+    """A session whose work is always rolled back, even if the code under test commits. Every AI
+    task has a stand-in model (tests/fake_ai.py)."""
     connection = db_engine.connect()
     outer = connection.begin()
     session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    fake_ai.install(session, monkeypatch)
+    # Retired for users (migration 0035), but its three sign-offs are what the workflow tests need.
+    session.execute(
+        update(Template)
+        .where(Template.code == "payment_workflow", Template.version == 2)
+        .values(is_active=True)
+    )
     try:
         yield session
     finally:

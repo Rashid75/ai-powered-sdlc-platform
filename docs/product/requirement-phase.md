@@ -145,8 +145,8 @@ Approval requires a **named person with two-factor authentication**. AI never ap
 
 ## Templates and policies
 
-Per requirement type (payment/payroll workflow, new feature, API integration, regulatory change,
-UI enhancement, bug fix), a versioned template defines:
+Per requirement type (new feature, API integration, UI enhancement, bug fix), a versioned template
+defines (the payment / payroll and regulatory change templates were retired on 2026-12-27):
 
 - Mandatory sections (e.g. business objective, user roles, approval/maker-checker, limits,
   audit & compliance, failure handling)

@@ -1,6 +1,6 @@
 # Stage 6 (+7.3) — Requirement Phase MVP
 
-Phases 6.1–6.10 and the traceability matrix (7.3). Agent phases 6.2, 6.3, 6.6 and 6.7 are
+Phases 6.1–6.10. Agent phases 6.2, 6.3, 6.6 and 6.7 are
 described in [stage-4-5-ai-and-agents.md](stage-4-5-ai-and-agents.md); questions, answers,
 conflicts and decisions (6.4–6.5) in [stage-2-3-core-domain.md](stage-2-3-core-domain.md).
 
@@ -33,8 +33,8 @@ conflicts and decisions (6.4–6.5) in [stage-2-3-core-domain.md](stage-2-3-core
   path components). SHA-256 stored; the same file cannot be attached twice to a requirement.
 - Bytes stored in `documents.blobs` (separate table so listings never load them). Download
   is audited and served with `Content-Disposition: attachment`, `nosniff`, `no-store`.
-- Extraction goes through the AI gateway task `document_extraction` (local heuristic by
-  default, so the same classification guard applies to any external provider).
+- Extraction goes through the AI router (task Requirement Analysis, step `document_extraction`), so the same
+  classification guard applies to every provider.
 - A file the AI could not read is kept with status `failed` and the reason. `POST /documents/{id}/retry`
   (or uploading the same file again) reads it again; a document already read cannot be read twice.
 - Accepting statements creates items through `requirements.add_generated_items` with
@@ -80,13 +80,15 @@ conflicts and decisions (6.4–6.5) in [stage-2-3-core-domain.md](stage-2-3-core
   new_feature); already-linked keys are skipped. In simulated mode the issue content is sent
   in the request; in live mode keys can be fetched.
 
-## dashboard module and traceability (7.3)
+## dashboard module
 - `GET /dashboard` (scoped to the caller's projects): counts by stage/status, awaiting
   sign-off, approved, average completeness, AI drafts waiting for review, recent items with
   latest quality score. Owns no tables.
 - `GET /me/tasks`: sign-offs assigned to me, questions I own, and for requirements I own:
   changes requested, AI-drafted questions to review, items awaiting confirmation.
-- `GET /requirements/{id}/traceability`: story → AC → tests → Jira issues with gap flags.
+- The traceability matrix (7.3) was removed on 2026-12-28: the More menu view, the export section,
+  the handoff line and `GET /requirements/{id}/traceability`. Trace links stay stored, because the
+  content hash of approved versions covers them.
 
 ## Frontend
 | Screen | Path | Notes |
@@ -94,8 +96,8 @@ conflicts and decisions (6.4–6.5) in [stage-2-3-core-domain.md](stage-2-3-core
 | Overview dashboard | `/` | stats, the five most urgent tasks, requirements by stage, recent requirements, backend status |
 | Projects | `/projects` | one card per project with requirement counts and your role; create (with data classification) |
 | Project | `/projects/:id` | requirements list/search/create; Jira connection (PM/PO) |
-| Requirement workspace | `/requirements/:id?tab=` | stage stepper + tabs: Overview (move stage), Documents, AI assistants, Stakeholders, Questions, Requirements (items), Quality & approval, Versions, Traceability & Jira |
-| My tasks | `/tasks` | tasks grouped by due date, filter by type |
+| Requirement workspace | `/requirements/:id?tab=` | stage stepper + tabs: Overview (move stage), Documents, AI assistants, Stakeholders, Questions, Requirements (items), Quality & approval, Versions |
+| My tasks | `/tasks` | two sections, side by side on wide screens: **To do** (own work) and **Waiting for your review** (answers, requirement reviews, sign-offs), each grouped by due date with its own count and type filter; an answer sent for review is a task for whoever confirms it (2026-12-27); the menu shows how many are open |
 | Notifications | `/notifications` | opened from the bell in the top bar: all or unread, by day, 25 per page |
 | Templates & policies | `/templates?template=<code>` | active templates: roles, sign-offs, AI authority, required sections, standard questions |
 

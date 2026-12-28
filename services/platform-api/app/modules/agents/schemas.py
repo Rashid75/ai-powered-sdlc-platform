@@ -39,7 +39,8 @@ class RunOut(BaseModel):
     error: str | None
     input_tokens: int
     output_tokens: int
-    cost_usd: Decimal
+    # None: the model has no price, so the cost is unknown.
+    cost_usd: Decimal | None
     created_at: datetime
     created_by: UUID
     started_at: datetime | None

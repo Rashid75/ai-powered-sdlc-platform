@@ -157,6 +157,50 @@ describe('Requirement workflow screens', () => {
     expect(confirm).toHaveBeenCalledWith('r1', ['i1']);
   });
 
+  it('heads the acceptance criteria of the chosen story with their count', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    const item = (id: string, key: string, type: string, parent: string | null, body: Record<string, string>): Item => ({
+      id, item_type: type, key, title: `Item ${key}`, body, section: null, confirmation_state: 'stakeholder_confirmed', origin: 'ai',
+      parent_id: parent, confidence: 0.8, confirmed_by_name: null, created_by: 'u-ba', sources: [],
+    });
+    const gwt = { given: 'a learner', when: 'they open it', then: 'it shows' };
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'draft', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue([
+      item('s1', 'US-001', 'user_story', null, {}), item('s2', 'US-002', 'user_story', null, {}),
+      item('a1', 'AC-001', 'acceptance_criterion', 's1', gwt),
+      item('a2', 'AC-002', 'acceptance_criterion', 's2', gwt), item('a3', 'AC-003', 'acceptance_criterion', 's2', gwt),
+    ]);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'confirmation').mockResolvedValue({ total: 5, pending: 0, min_quality_score: 80, people: [] });
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=generate');
+
+    expect(await screen.findByRole('heading', { name: 'Acceptance criteria · 1' })).toBeInTheDocument();
+    expect(screen.getByText(/^1 acceptance criterion ·/)).toBeInTheDocument();
+    await user.click(screen.getByText(/^2 acceptance criteria ·/));
+    expect(screen.getByRole('heading', { name: 'Acceptance criteria · 2' })).toBeInTheDocument();
+  });
+
+  it('says why a part of the specification is empty and opens the question behind it', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'draft', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([{ id: 'run1', agent_key: 'requirement_engineer', status: 'succeeded' }] as never);
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'questions').mockResolvedValue([
+      { id: 'q4', key: 'Q-04', section: 'nfrs', status: 'confirmed', final_answer: 'teste', text: 'Targets?', answers: [] },
+    ] as never);
+    const user = userEvent.setup();
+    renderApp('/requirements/r1?tab=generate');
+
+    await user.click(await screen.findByRole('tab', { name: 'NFRs & constraints' }));
+    expect(await screen.findByText(/Q-04 has no usable answer \(“teste”\)/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Q-04' })).toBeInTheDocument();
+  });
+
   it('confirms a whole tab at once and keeps large confirm lists folded and searchable', async () => {
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
     const rule = (n: number, createdBy = 'u-ba'): Item => ({
@@ -329,7 +373,6 @@ describe('Requirement workflow screens', () => {
     vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, status: 'approved', current_version_label: '1.0' });
     vi.spyOn(endpoints, 'items').mockResolvedValue([]);
     vi.spyOn(endpoints, 'decisions').mockResolvedValue([]);
-    vi.spyOn(endpoints, 'traceability').mockResolvedValue([]);
     vi.spyOn(endpoints, 'handoffs').mockResolvedValue([]);
     vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit']);
     const handoff = vi.spyOn(endpoints, 'handoff').mockResolvedValue({});
@@ -343,38 +386,6 @@ describe('Requirement workflow screens', () => {
     await user.click(screen.getByRole('radio', { name: 'No · straight to build' }));
     await user.click(screen.getByRole('button', { name: 'Hand off package' }));
     expect(handoff).toHaveBeenCalledWith('r1', 'Next step: Straight to build');
-  });
-});
-
-describe('Traceability matrix', () => {
-  const row = (over: object) => ({
-    requirement_key: 'REQ-1', story_key: 'US-001', story_title: 'Add a beneficiary', criterion_key: 'AC-001',
-    criterion_title: 'A checker approves', tests: [], external_issues: [], gap: 'No test linked', ...over,
-  });
-  beforeEach(() => {
-    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
-    vi.spyOn(endpoints, 'requirement').mockResolvedValue(REQ);
-  });
-
-  it('before testing starts, highlights only stories without acceptance criteria', async () => {
-    vi.spyOn(endpoints, 'traceability').mockResolvedValue([
-      row({}),
-      row({ story_key: 'US-002', criterion_key: null, criterion_title: null, gap: 'Story has no acceptance criteria' }),
-    ]);
-    renderApp('/requirements/r1?tab=trace');
-    expect(await screen.findByText('Story has no acceptance criteria')).toBeInTheDocument();
-    expect(screen.getAllByText('Tests come in a later phase')).toHaveLength(1);
-    expect(screen.queryByText('No test linked')).not.toBeInTheDocument();
-  });
-
-  it('once a test is linked, a criterion without one is a gap', async () => {
-    vi.spyOn(endpoints, 'traceability').mockResolvedValue([
-      row({ tests: ['TC-1'], gap: null }), row({ criterion_key: 'AC-002' }),
-    ]);
-    renderApp('/requirements/r1?tab=trace');
-    expect(await screen.findByText('TC-1')).toBeInTheDocument();
-    expect(screen.getByText('No test linked')).toBeInTheDocument();
-    expect(screen.queryByText('Tests come in a later phase')).not.toBeInTheDocument();
   });
 });
 

@@ -12,6 +12,10 @@ COPY alembic ./alembic
 COPY alembic.ini ./
 
 FROM python:3.12-slim AS runtime
+# Font for PDF exports: covers accented Latin, Greek, Cyrillic and symbols such as ≥ and →.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends fonts-dejavu-core \
+  && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system app && useradd --system --gid app --home-dir /srv app
 WORKDIR /srv
 COPY --from=build --chown=app:app /srv /srv

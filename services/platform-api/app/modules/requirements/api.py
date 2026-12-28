@@ -1,9 +1,8 @@
 from collections.abc import Callable
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query, status
-from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.core.errors import NotFoundError
@@ -11,7 +10,6 @@ from app.modules.identity import contracts as identity
 from app.modules.identity.contracts import CurrentActor
 from app.modules.projects import contracts as projects
 from app.modules.requirements import repository, service
-from app.modules.requirements.export import to_markdown
 from app.modules.requirements.models import Requirement, RequirementItem
 from app.modules.requirements.schemas import (
     ConfirmIn,
@@ -34,7 +32,6 @@ from app.modules.requirements.schemas import (
     StartChangeIn,
     TraceLinkIn,
     TraceLinkOut,
-    TraceRow,
     VersionDetailOut,
     VersionDiff,
     VersionOut,
@@ -324,33 +321,6 @@ def start_change(
     )
 
 
-@router.get("/requirements/{requirement_id}/export", response_model=None)
-def export(
-    requirement_id: UUID,
-    actor: CurrentActor,
-    session: DbSession,
-    format_: Annotated[Literal["json", "markdown"], Query(alias="format")] = "json",
-    version_id: UUID | None = None,
-) -> dict[str, object] | PlainTextResponse:
-    req = service.get_for(session, actor, requirement_id)
-    if version_id:
-        version = next(
-            (v for v in repository.versions(session, req.id) if v.id == version_id), None
-        )
-        if version is None:
-            raise NotFoundError("Version not found")
-        snap, label, vstatus = version.snapshot, version.label, version.status
-    else:
-        snap, label, vstatus = (
-            service.build_snapshot(session, req),
-            req.current_version_label,
-            "working copy",
-        )
-    if format_ == "markdown":
-        return PlainTextResponse(to_markdown(snap, label, vstatus), media_type="text/markdown")
-    return {"format": "ai-sdlc.requirement-spec/v1", "version": label, "status": vstatus, **snap}
-
-
 # ---------------------------------------------------------------- trace links & quality
 
 
@@ -376,52 +346,6 @@ def delete_trace_link(
     requirement_id: UUID, link_id: UUID, actor: CurrentActor, session: DbSession
 ) -> None:
     service.delete_trace_link(session, actor, requirement_id, link_id)
-
-
-@router.get("/requirements/{requirement_id}/traceability")
-def traceability(requirement_id: UUID, actor: CurrentActor, session: DbSession) -> list[TraceRow]:
-    """REQ -> story -> acceptance criterion -> tests / external issues, with coverage gaps."""
-    req = service.get_for(session, actor, requirement_id)
-    items = [i for i in repository.items(session, req.id) if i.confirmation_state != "rejected"]
-    links = repository.trace_links(session, req.id)
-    tests: dict[UUID, list[str]] = {}
-    issues: dict[UUID, list[str]] = {}
-    for link in links:
-        if link.target_kind == "test_case" and link.target_ref:
-            tests.setdefault(link.from_item_id, []).append(link.target_ref)
-        if link.target_kind == "external_issue" and link.target_ref:
-            issues.setdefault(link.from_item_id, []).append(link.target_ref)
-    rows: list[TraceRow] = []
-    for story in [i for i in items if i.item_type == "user_story"]:
-        criteria = [i for i in items if i.parent_id == story.id]
-        if not criteria:
-            rows.append(
-                TraceRow(
-                    requirement_key=req.key,
-                    story_key=story.key,
-                    story_title=story.title,
-                    criterion_key=None,
-                    criterion_title=None,
-                    tests=[],
-                    external_issues=issues.get(story.id, []),
-                    gap="Story has no acceptance criteria",
-                )
-            )
-        for ac in criteria:
-            ac_tests = tests.get(ac.id, [])
-            rows.append(
-                TraceRow(
-                    requirement_key=req.key,
-                    story_key=story.key,
-                    story_title=story.title,
-                    criterion_key=ac.key,
-                    criterion_title=ac.title,
-                    tests=ac_tests,
-                    external_issues=issues.get(story.id, []) + issues.get(ac.id, []),
-                    gap=None if ac_tests else "No test linked",
-                )
-            )
-    return rows
 
 
 @router.get("/requirements/{requirement_id}/quality")

@@ -1,7 +1,6 @@
 import ArrowForward from '@mui/icons-material/ArrowForward';
 import AssignmentTurnedInOutlined from '@mui/icons-material/AssignmentTurnedInOutlined';
 import Check from '@mui/icons-material/Check';
-import FileDownloadOutlined from '@mui/icons-material/FileDownloadOutlined';
 import LockOutlined from '@mui/icons-material/LockOutlined';
 import MoreHoriz from '@mui/icons-material/MoreHoriz';
 import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
@@ -20,9 +19,10 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { endpoints } from '../../shared/api/endpoints';
 import type { Requirement } from '../../shared/api/types';
 import { humanize } from '../../shared/ui/format';
+import { ExportButton } from '../exports/ExportDialog';
+import { ChangeOwnerDialog } from './ChangeOwner';
 import { DeleteRequirementDialog } from './RequirementDeletion';
 import { deleteBlocker, MORE_VIEWS, STAGE_LABELS, STAGE_PURPOSE, STAGES } from './shared';
 
@@ -46,32 +46,17 @@ function StatusPill({ status }: { status?: string }) {
   );
 }
 
-function download(filename: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 /** Key, status, title and the requirement-wide actions. */
-export function RequirementHeader({ req, onOpen, canDelete = false }: {
+export function RequirementHeader({ req, onOpen, canDelete = false, onChanged }: {
   req: Requirement; onOpen: (view: string) => void; canDelete?: boolean;
+  /** Set when the person may edit the requirement now: offers changing its owner. */
+  onChanged?: () => void;
 }) {
   const navigate = useNavigate();
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [changingOwner, setChangingOwner] = useState(false);
   const blocker = deleteBlocker(req);
-  const [busy, setBusy] = useState(false);
-  const exportIt = async () => {
-    setBusy(true);
-    try {
-      download(`${req.key}-v${req.current_version_label}.md`, await endpoints.exportMarkdown(req.id));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 2, alignItems: { md: 'flex-end' } }}>
       <Box sx={{ flexGrow: 1, minWidth: 0 }}>
@@ -94,10 +79,7 @@ export function RequirementHeader({ req, onOpen, canDelete = false }: {
           sx={{ borderColor: 'divider', bgcolor: 'background.paper', px: 2, py: 1 }}>
           View audit trail
         </Button>
-        <Button variant="outlined" color="inherit" startIcon={<FileDownloadOutlined />} disabled={busy} onClick={() => void exportIt()}
-          sx={{ borderColor: 'divider', bgcolor: 'background.paper', px: 2, py: 1 }}>
-          {req.is_locked ? 'Export baseline' : 'Export draft'}
-        </Button>
+        <ExportButton req={req} color="inherit" sx={{ borderColor: 'divider', bgcolor: 'background.paper', px: 2, py: 1 }} />
         <IconButton aria-label="More" aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper', width: 44 }}>
           <MoreHoriz />
@@ -106,7 +88,8 @@ export function RequirementHeader({ req, onOpen, canDelete = false }: {
           {MORE_VIEWS.map(([key, label]) => (
             <MenuItem key={key} onClick={() => { setAnchor(null); onOpen(key); }}>{label}</MenuItem>
           ))}
-          {canDelete && <Divider />}
+          {(onChanged || canDelete) && <Divider />}
+          {onChanged && <MenuItem onClick={() => { setAnchor(null); setChangingOwner(true); }}>Change owner</MenuItem>}
           {canDelete && (
             <Tooltip title={blocker ?? ''} placement="left">
               <span>
@@ -118,6 +101,9 @@ export function RequirementHeader({ req, onOpen, canDelete = false }: {
             </Tooltip>
           )}
         </Menu>
+        {changingOwner && onChanged && (
+          <ChangeOwnerDialog req={req} onClose={() => setChangingOwner(false)} onSaved={() => { setChangingOwner(false); onChanged(); }} />
+        )}
         {canDelete && (
           <DeleteRequirementDialog req={req} open={deleting} onClose={() => setDeleting(false)}
             onDeleted={() => void navigate(`/projects/${req.project_id}`)} />

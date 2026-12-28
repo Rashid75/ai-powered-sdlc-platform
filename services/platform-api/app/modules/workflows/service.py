@@ -251,8 +251,8 @@ def send_for_review(
     ]
     if not people:
         raise BusinessRuleError(
-            "Keep at least one approver or QA reviewer (other than the owner) on the stakeholder "
-            "screen first"
+            "Nobody can review this yet: the owner cannot review their own requirement. Add "
+            "another approver or a QA engineer on the stakeholder screen, or change the owner"
         )
     version = requirements.freeze_for_approval(session, actor, req.id)
     for old in session.scalars(
@@ -348,7 +348,7 @@ def report_missing(
         [req.owner_id],
         kind="requirement.changes_requested",
         title=f"{req.key}: {actor.display_name} reported a missing requirement",
-        link=f"/requirements/{req.id}?tab=discovery",
+        link=stakeholders.question_link(req.id, q.id),
         project_id=req.project_id,
         entity_type="requirement",
         entity_id=req.id,
@@ -374,11 +374,15 @@ def submit(session: Session, actor: Actor, requirement_id: UUID, note: str | Non
         old.decision = "cancelled"
     reviews: list[Review] = []
     for role in template.approval_roles:
-        assigned = stakeholders.assigned_user_ids(session, req.id, [role])
-        candidates = assigned or [
-            u.id for u in identity.users_with_project_role(session, req.project_id, role)
+        # Only someone who holds the role can sign, and never the owner. The assigned ones are
+        # asked; when the owner is the only one assigned, the project's other holders are.
+        holders = [
+            u.id
+            for u in identity.users_with_project_role(session, req.project_id, role)
+            if u.id != req.owner_id
         ]
-        candidates = [c for c in candidates if c != req.owner_id]
+        assigned = set(stakeholders.assigned_user_ids(session, req.id, [role]))
+        candidates = [h for h in holders if h in assigned] or holders
         if not candidates:
             raise BusinessRuleError(
                 f"No eligible approver holds the role {role} (the owner cannot approve)"

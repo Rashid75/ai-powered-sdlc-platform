@@ -34,13 +34,14 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { endpoints } from '../../../shared/api/endpoints';
-import type { Confirmation, Item, QualityReport } from '../../../shared/api/types';
+import type { Confirmation, Item, QualityReport, Question } from '../../../shared/api/types';
 import { useApi } from '../../../shared/api/useApi';
 import { ActionError, Empty, Loadable, Section, StatusChip } from '../../../shared/ui/common';
 import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
 import { useSession } from '../../session/useSession';
 import type { TabProps } from '../shared';
+import { emptyReason } from '../emptyReason';
 import { EditObjective } from '../EditObjective';
 import { EditItem } from './EditItem';
 import { StageFooter } from './parts';
@@ -52,6 +53,8 @@ const str = (v: unknown) => (typeof v === 'string' ? v : '');
 
 interface Ctx {
   req: TabProps['req'];
+  /** Set once the AI has drafted the specification: used to say why a part is still empty. */
+  questions?: Question[];
   items: Item[];
   editable: boolean;
   canConfirm: boolean;
@@ -61,6 +64,23 @@ interface Ctx {
 }
 
 const ownRun = (item: Item, ctx: Ctx) => item.origin === 'ai' && item.created_by === ctx.meId;
+
+/** An empty part of the specification: what is missing and the likely reason, with the questions
+ * to open. */
+function NoItems({ type, ctx, children }: { type: string; ctx: Ctx; children: string }) {
+  const navigate = useNavigate();
+  if (!ctx.questions) return <Empty>{children}</Empty>;
+  const why = emptyReason(type, ctx.questions);
+  return (
+    <Box sx={{ py: 1 }}>
+      <Typography color="text.secondary">{children}</Typography>
+      <Typography variant="body2" color="text.secondary"><strong>Likely reason:</strong> {why.text}</Typography>
+      {why.questions.map((q) => (
+        <Button key={q.id} size="small" sx={{ mt: 0.5, mr: 1 }} onClick={() => navigate(`?tab=discovery&q=${q.id}`)}>Open {q.key}</Button>
+      ))}
+    </Box>
+  );
+}
 
 function OwnRunHint() {
   return <Typography variant="caption" color="text.secondary">From your run: needs someone else</Typography>;
@@ -394,6 +414,8 @@ function AddCriterion({ story, ctx }: { story: Item; ctx: Ctx }) {
   );
 }
 
+const criteriaCount = (n: number) => `${n} acceptance ${n === 1 ? 'criterion' : 'criteria'}`;
+
 /** Mock 14: stories on the left, the selected story with its Given/When/Then table on the right. */
 function Stories({ ctx }: { ctx: Ctx }) {
   const stories = ctx.items.filter((i) => i.item_type === 'user_story');
@@ -403,17 +425,17 @@ function Stories({ ctx }: { ctx: Ctx }) {
   const criteria = ctx.items.filter((i) => i.item_type === 'acceptance_criterion' && i.parent_id === story.id);
   return (
     <Grid container spacing={2}>
-      <Grid size={{ xs: 12, md: 4 }}>
+      <Grid size={{ xs: 12, lg: 4 }}>
         <List dense disablePadding aria-label="User stories">
           {stories.map((s) => (
             <ListItemButton key={s.id} selected={s.id === story.id} onClick={() => setSelected(s.id)}>
               <ListItemText primary={`${s.key} · ${s.title}`}
-                secondary={`${ctx.items.filter((i) => i.parent_id === s.id).length} criteria · ${humanize(s.confirmation_state)}`} />
+                secondary={`${criteriaCount(ctx.items.filter((i) => i.item_type === 'acceptance_criterion' && i.parent_id === s.id).length)} · ${humanize(s.confirmation_state)}`} />
             </ListItemButton>
           ))}
         </List>
       </Grid>
-      <Grid size={{ xs: 12, md: 8 }}>
+      <Grid size={{ xs: 12, lg: 8 }}>
         <Stack spacing={1.5}>
           <Stack direction="row" sx={{ alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
             <Typography variant="h3" component="h3" sx={{ flexGrow: 1 }}>{story.key} · {story.title}</Typography>
@@ -422,27 +444,31 @@ function Stories({ ctx }: { ctx: Ctx }) {
           <Typography>
             <strong>As a</strong> {str(story.body.as_a)}, <strong>I want</strong> {str(story.body.i_want)}, <strong>so that</strong> {str(story.body.so_that)}.
           </Typography>
-          <Table size="small" aria-label="Acceptance criteria">
-            <TableHead>
-              <TableRow><TableCell>ID</TableCell><TableCell>Given</TableCell><TableCell>When</TableCell><TableCell>Then</TableCell><TableCell>State</TableCell><TableCell /></TableRow>
-            </TableHead>
-            <TableBody>
-              {criteria.length === 0 && <TableRow><TableCell colSpan={6}><Empty>No acceptance criteria yet.</Empty></TableCell></TableRow>}
-              {criteria.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>{c.key}</TableCell>
-                  <TableCell>{str(c.body.given)}</TableCell>
-                  <TableCell>{str(c.body.when)}</TableCell>
-                  <TableCell>{str(c.body.then)}</TableCell>
-                  <TableCell><StatusChip value={c.confirmation_state} /></TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                    {ctx.editable && <EditItem item={c} reqId={ctx.req.id} onDone={ctx.refresh} />}
-                    <ConfirmButton item={c} ctx={ctx} label="Confirm" />
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <Typography variant="h3" component="h4" sx={{ pt: 1 }}>Acceptance criteria · {criteria.length}</Typography>
+          {/* On a narrow screen the table scrolls inside its own box instead of widening the card. */}
+          <Box sx={{ overflowX: 'auto' }}>
+            <Table size="small" aria-label="Acceptance criteria" sx={{ minWidth: 640, '& td': { verticalAlign: 'top' } }}>
+              <TableHead>
+                <TableRow><TableCell>ID</TableCell><TableCell>Given</TableCell><TableCell>When</TableCell><TableCell>Then</TableCell><TableCell>State</TableCell><TableCell /></TableRow>
+              </TableHead>
+              <TableBody>
+                {criteria.length === 0 && <TableRow><TableCell colSpan={6}><NoItems type="acceptance_criterion" ctx={ctx}>No acceptance criteria yet.</NoItems></TableCell></TableRow>}
+                {criteria.map((c) => (
+                  <TableRow key={c.id}>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{c.key}</TableCell>
+                    <TableCell>{str(c.body.given)}</TableCell>
+                    <TableCell>{str(c.body.when)}</TableCell>
+                    <TableCell>{str(c.body.then)}</TableCell>
+                    <TableCell><StatusChip value={c.confirmation_state} /></TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                      {ctx.editable && <EditItem item={c} reqId={ctx.req.id} onDone={ctx.refresh} />}
+                      <ConfirmButton item={c} ctx={ctx} label="Confirm" />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Box>
           {story.sources.length > 0 && (
             <Typography variant="caption" color="text.secondary">
               Sources: {story.sources.map((s) => s.reference ?? humanize(s.source_type)).join(' · ')}
@@ -504,7 +530,7 @@ function Nfrs({ ctx }: { ctx: Ctx }) {
           <TableRow><TableCell>ID</TableCell><TableCell>Category</TableCell><TableCell>Requirement</TableCell><TableCell>Target</TableCell><TableCell>Owner</TableCell><TableCell>State</TableCell><TableCell /></TableRow>
         </TableHead>
         <TableBody>
-          {nfrs.length === 0 && <TableRow><TableCell colSpan={7}><Empty>No NFRs yet.</Empty></TableCell></TableRow>}
+          {nfrs.length === 0 && <TableRow><TableCell colSpan={7}><NoItems type="nfr" ctx={ctx}>No NFRs yet.</NoItems></TableCell></TableRow>}
           {nfrs.map((n) => (
             <TableRow key={n.id}>
               <TableCell>{n.key}</TableCell>
@@ -519,7 +545,7 @@ function Nfrs({ ctx }: { ctx: Ctx }) {
         </TableBody>
       </Table>
       <Typography variant="h3" component="h3">Constraints</Typography>
-      {constraints.length === 0 ? <Empty>No constraints yet.</Empty> : (
+      {constraints.length === 0 ? <NoItems type="constraint" ctx={ctx}>No constraints yet.</NoItems> : (
         <Grid container spacing={1.5}>
           {constraints.map((c) => (
             <Grid key={c.id} size={{ xs: 12, md: 6 }}>
@@ -573,14 +599,15 @@ function EdgeCase({ item, ctx }: { item: Item; ctx: Ctx }) {
 /** Items whose body is a single {detail}: each with its text, status and Confirm. */
 function DetailList({ title, type, empty, ctx }: { title: string; type: string; empty: string; ctx: Ctx }) {
   const list = ctx.items.filter((i) => i.item_type === type);
+  const storyOf = (i: Item) => ctx.items.find((s) => s.id === i.parent_id && s.item_type === 'user_story');
   return (
     <Box>
       <Typography variant="h3" component="h3" gutterBottom>{title} · {list.length}</Typography>
-      {list.length === 0 ? <Empty>{empty}</Empty> : (
+      {list.length === 0 ? (type === 'assumption' ? <Empty>{empty}</Empty> : <NoItems type={type} ctx={ctx}>{empty}</NoItems>) : (
         <List dense disablePadding aria-label={title}>
           {list.map((r) => (
             <ListItemButton key={r.id} disableRipple sx={{ cursor: 'default', gap: 1, alignItems: 'flex-start' }}>
-              <ListItemText primary={`${r.key} · ${r.title}`}
+              <ListItemText primary={`${r.key} · ${r.title}${storyOf(r) ? ` (for ${storyOf(r)?.key})` : ''}`}
                 secondary={String(r.body.detail ?? '') || (r.section ? humanize(r.section) : undefined)} />
               <StatusChip value={r.confirmation_state} />
               <ConfirmButton item={r} ctx={ctx} label="Confirm" />
@@ -595,11 +622,20 @@ function DetailList({ title, type, empty, ctx }: { title: string; type: string; 
 /** Mock 16: functional requirements, business rules, assumptions, and AI edge cases a person
  * marks as applying or not needed. */
 function Rules({ ctx }: { ctx: Ctx }) {
+  const live = ctx.items.filter((i) => i.confirmation_state !== 'rejected');
+  const functions = live.filter((i) => i.item_type === 'functional_requirement');
+  // When there are none at all, the empty list below says why.
+  const bare = functions.length === 0 ? [] : live.filter((s) => s.item_type === 'user_story' && !functions.some((f) => f.parent_id === s.id)).map((s) => s.key);
   const edges = ctx.items.filter((i) => i.item_type === 'edge_case' && i.confirmation_state !== 'rejected');
   return (
     <Grid container spacing={2}>
       <Grid size={{ xs: 12, md: 6 }}>
         <Stack spacing={2}>
+          {bare.length > 0 && (
+            <Alert severity="info">
+              No functional requirement is linked to {bare.join(', ')}. Press Regenerate to add {bare.length === 1 ? 'it' : 'them'}, or add one yourself.
+            </Alert>
+          )}
           <DetailList title="Functional requirements" type="functional_requirement" empty="No functional requirements yet." ctx={ctx} />
           <DetailList title="Business rules" type="business_rule" empty="No rules yet." ctx={ctx} />
           <DetailList title="Assumptions" type="assumption" empty="No assumptions." ctx={ctx} />
@@ -608,7 +644,7 @@ function Rules({ ctx }: { ctx: Ctx }) {
       <Grid size={{ xs: 12, md: 6 }}>
         <Typography variant="h3" component="h3" gutterBottom>Edge cases · {edges.length}</Typography>
         <Stack spacing={1}>
-          {edges.length === 0 ? <Empty>No edge cases yet.</Empty> : edges.map((e) => <EdgeCase key={e.id} item={e} ctx={ctx} />)}
+          {edges.length === 0 ? <NoItems type="edge_case" ctx={ctx}>No edge cases yet.</NoItems> : edges.map((e) => <EdgeCase key={e.id} item={e} ctx={ctx} />)}
         </Stack>
       </Grid>
     </Grid>
@@ -708,16 +744,16 @@ function Quality({ reports, onRun, ctx, onConfirm, onReqChanged, checking = fals
   );
 }
 
-function Screen({ items, reports, conf, refresh, checking: running = false, ...props }: {
-  items: Item[]; reports: QualityReport[]; conf?: Confirmation; refresh: () => void; checking?: boolean;
+function Screen({ items, reports, conf, questions, refresh, checking: running = false, ...props }: {
+  items: Item[]; questions?: Question[]; reports: QualityReport[]; conf?: Confirmation; refresh: () => void; checking?: boolean;
 } & TabProps) {
-  const { req, can, onChanged } = props;
+  const { req, can, onChanged, noReviewer = false } = props;
   const navigate = useNavigate();
   const [tab, setTab] = useState('stories');
   const action = useAction();
   const editable = can('requirement.edit') && !req.is_locked && !['in_review', 'approved', 'rejected'].includes(req.status);
   const { me } = useSession();
-  const ctx: Ctx = { req, items, editable, canConfirm: can('requirement.confirm') && editable, meId: me?.user.id, refresh };
+  const ctx: Ctx = { req, items, questions, editable, canConfirm: can('requirement.confirm') && editable, meId: me?.user.id, refresh };
   const unconfirmed = items.filter((i) => UNCONFIRMED.includes(i.confirmation_state)).length;
   const [confirming, setConfirming] = useState(false);
   const canConfirmSome = ctx.canConfirm && pendingOf(items).some((i) => !ownRun(i, ctx));
@@ -765,12 +801,12 @@ function Screen({ items, reports, conf, refresh, checking: running = false, ...p
         )}
       </Section>
       <ActionError error={action.error} />
-      <StageFooter summary={unconfirmed > 0
+      <StageFooter summary={noReviewer ? 'Nobody can review this yet. The warning at the top of the page says how to fix it.' : unconfirmed > 0
         ? `${unconfirmed} item${unconfirmed === 1 ? '' : 's'} still need a person to confirm before sign-off (whoever ran the AI cannot confirm its suggestions).`
         : 'All items are confirmed.'}>
         <Button onClick={() => navigate('?tab=consolidate')}>Back</Button>
         {editable && (
-          <Button variant="contained" disabled={action.busy}
+          <Button variant="contained" disabled={action.busy || noReviewer}
             onClick={() => void action.run(() => endpoints.sendForReview(req.id), () => { onChanged(); navigate('?tab=validate'); })}>
             Send for review
           </Button>
@@ -799,6 +835,7 @@ export function GenerateScreen(props: TabProps) {
   const engineer = (state.data?.runs ?? []).find((r) => r.agent_key === 'requirement_engineer');
   // Loaded on its own: if it fails, the screen still works without the guide.
   const conf = useApi(() => endpoints.confirmation(id), `${id}|${tick}`);
+  const questions = useApi(() => endpoints.questions(id), id);
   return (
     <Loadable state={state}>
       {({ items, reports }) => (
@@ -818,7 +855,8 @@ export function GenerateScreen(props: TabProps) {
             <Alert severity="success" icon={false}>{engineer.summary}{engineer.model_id ? ` · Model ${engineer.model_id}` : ''}</Alert>
           )}
           <RequestedChanges req={props.req} can={props.can} />
-          <Screen items={items} reports={reports} conf={conf.data ?? undefined} refresh={() => setTick((t) => t + 1)}
+          <Screen items={items} reports={reports} conf={conf.data ?? undefined}
+            questions={!running && (state.data?.runs ?? []).some((r) => r.agent_key === 'requirement_engineer' && r.status === 'succeeded') ? questions.data ?? undefined : undefined} refresh={() => setTick((t) => t + 1)}
             checking={busy.some((r) => r.agent_key === 'quality_checker')} {...props} />
         </Stack>
       )}

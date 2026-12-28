@@ -21,6 +21,7 @@ from app.core.errors import BusinessRuleError, ForbiddenError, NotFoundError, Va
 from app.modules.audit.contracts import diff, record_event
 from app.modules.identity import contracts as identity
 from app.modules.identity.contracts import Permission
+from app.modules.notifications import contracts as notifications
 from app.modules.policies import contracts as policies
 from app.modules.projects import contracts as projects
 from app.modules.requirements import repository
@@ -229,6 +230,18 @@ def update(
             project_id=req.project_id,
             summary=f"Updated {req.key}",
             changes=changes,
+        )
+    if "owner_id" in changes:
+        notifications.notify(
+            session,
+            actor,
+            [req.owner_id],
+            kind="requirement.owner_changed",
+            title=f"You now own {req.key}: {req.title}"[:200],
+            link=f"/requirements/{req.id}",
+            project_id=req.project_id,
+            entity_type="requirement",
+            entity_id=req.id,
         )
     return req
 

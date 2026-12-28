@@ -107,6 +107,43 @@ def test_membership_management(db_client: TestClient, people: Any) -> None:
     assert db_client.delete(f"{url}/{people['ba'].id}", headers=pm).status_code == 200
 
 
+def test_add_several_members_at_once(
+    db_client: TestClient, db_session: Session, people: Any
+) -> None:
+    project = _create(db_client)
+    pm = as_user("pm@example.test")
+    url = f"/api/v1/projects/{project['id']}/members"
+    gone = make_user(db_session, "gone@example.test", active=False)
+
+    def add(*rows: tuple[Any, list[str]], who: dict[str, str] = pm) -> Any:
+        body = {"members": [{"user_id": str(u.id), "project_roles": roles} for u, roles in rows]}
+        return db_client.post(url, headers=who, json=body)
+
+    def emails() -> set[str]:
+        return {m["email"] for m in db_client.get(url, headers=pm).json()}
+
+    ba, outsider = people["ba"], people["outsider"]
+    # One person who cannot be added stops the whole request.
+    assert add((ba, ["business_analyst"]), (gone, ["qa_engineer"])).status_code == 409
+    assert add((ba, ["business_analyst"]), (outsider, ["administrator"])).status_code == 422
+    assert add((ba, ["business_analyst"]), (ba, ["security"])).status_code == 422
+    assert add((ba, [])).status_code == 422
+    assert add().status_code == 422
+    assert emails() == {"pm@example.test"}
+
+    r = add((ba, ["business_analyst"]), (outsider, ["product_owner", "security"]))
+    assert r.status_code == 201, r.text
+    roles = {m["email"]: m["project_roles"] for m in r.json()}
+    assert roles["ba@example.test"] == ["business_analyst"]
+    assert roles["outsider@example.test"] == ["product_owner", "security"]
+
+    # An existing member's roles are not replaced, and only managers may add people.
+    again = add((ba, ["security"]))
+    assert again.status_code == 409
+    assert "Already in this project" in again.json()["error"]["message"]
+    assert add((people["admin"], ["security"]), who=as_user("ba@example.test")).status_code == 403
+
+
 def test_update_and_archive(db_client: TestClient, people: Any) -> None:
     project = _create(db_client)
     pm = as_user("pm@example.test")

@@ -62,7 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Dev sign-in headers are accepted from the browser only in local auth mode.
             *(["X-Dev-User", "X-Dev-MFA"] if settings.auth_mode == "local" else []),
         ],
-        expose_headers=[REQUEST_ID_HEADER],
+        expose_headers=[REQUEST_ID_HEADER, "Content-Disposition"],
     )
 
     app.include_router(api_v1_router, prefix=API_V1_PREFIX)

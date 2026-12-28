@@ -40,8 +40,8 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const AI_RULE: Record<string, string> = {
   public: 'Any enabled AI provider may process it.',
   internal: 'Only AI providers approved for internal data may process it.',
-  confidential: 'Only AI providers approved for confidential data, or the local rules engine.',
-  restricted: 'Only AI providers approved for restricted data, or the local rules engine.',
+  confidential: 'Only AI providers approved for confidential data may process it.',
+  restricted: 'Only AI providers approved for restricted data may process it.',
 };
 const CLASS_TONE: Record<string, 'default' | 'info' | 'warning' | 'error'> = {
   public: 'default', internal: 'info', confidential: 'warning', restricted: 'error',

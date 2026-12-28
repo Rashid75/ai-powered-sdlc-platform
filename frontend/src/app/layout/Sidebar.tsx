@@ -17,9 +17,10 @@ import ListSubheader from '@mui/material/ListSubheader';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import type { ReactElement } from 'react';
-import { NavLink } from 'react-router';
+import { NavLink, useLocation } from 'react-router';
 
 import { config } from '../../config/env';
+import { useTasks } from '../../shared/api/useTasks';
 import { NAVIGATION, type NavIconKey, type NavItem } from '../../shared/navigation';
 import { useSession } from '../../features/session/useSession';
 import { brand } from '../theme';
@@ -45,11 +46,28 @@ const itemSx = {
   '&.active': { backgroundColor: brand.teal, color: '#FFFFFF' },
 } as const;
 
+/** How many tasks wait for the signed-in person. Checked again on every page they open. */
+function TaskCount() {
+  const { me } = useSession();
+  const { pathname } = useLocation();
+  const { data } = useTasks(me?.user.email, pathname);
+  if (!data?.total) return null;
+  return (
+    <Box component="span" aria-label={`${data.total} open`} sx={{
+      minWidth: 22, px: 0.75, borderRadius: 5, textAlign: 'center', fontSize: 12, fontWeight: 700, lineHeight: '20px',
+      bgcolor: '#FFFFFF', color: brand.navy,
+    }}>
+      {data.total > 99 ? '99+' : data.total}
+    </Box>
+  );
+}
+
 function EnabledItem({ item }: { item: NavItem }) {
   return (
     <ListItemButton component={NavLink} to={item.path} end sx={itemSx}>
       <ListItemIcon>{ICONS[item.icon]}</ListItemIcon>
       <ListItemText primary={item.label} />
+      {item.id === 'tasks' && <TaskCount />}
     </ListItemButton>
   );
 }

@@ -18,14 +18,15 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { endpoints } from '../../../shared/api/endpoints';
-import type { Decision, Handoff, Item, TraceRow } from '../../../shared/api/types';
+import type { Decision, Handoff, Item } from '../../../shared/api/types';
 import { useApi } from '../../../shared/api/useApi';
 import { ActionError, Loadable, Section } from '../../../shared/ui/common';
 import { useAction } from '../../../shared/ui/useAction';
+import { ExportButton } from '../../exports/ExportDialog';
 import type { TabProps } from '../shared';
-import { ComingLater, LaterPanel, StageFooter } from './parts';
+import { LaterPanel, StageFooter } from './parts';
 
-interface Data { items: Item[]; decisions: Decision[]; trace: TraceRow[]; handoffs: Handoff[] }
+interface Data { items: Item[]; decisions: Decision[]; handoffs: Handoff[] }
 
 type Line = { label: string; detail: string; state: 'ok' | 'missing' | 'later'; open?: string };
 
@@ -50,9 +51,7 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
   const live = data.items.filter((i) => i.confirmation_state !== 'rejected');
   const n = (t: string) => live.filter((i) => i.item_type === t).length;
   const stories = live.filter((i) => i.item_type === 'user_story');
-  const withAc = stories.filter((s) => live.some((i) => i.parent_id === s.id)).length;
-  // Tests are linked in a later phase, so only a story without criteria counts as untraced here.
-  const untraced = data.trace.filter((r) => !r.criterion_key).length;
+  const withAc = stories.filter((s) => live.some((i) => i.item_type === 'acceptance_criterion' && i.parent_id === s.id)).length;
   const assumptions = live.filter((i) => i.item_type === 'assumption');
   const handedOff = data.handoffs.length > 0;
   const lines: Line[] = [
@@ -60,7 +59,6 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
     { label: 'NFRs and constraints', detail: `${n('nfr')} NFRs, ${n('constraint')} constraints`, state: 'ok', open: 'generate' },
     { label: 'Business rules and edge cases', detail: `${n('business_rule')} rules, ${n('edge_case')} edge cases`, state: 'ok', open: 'generate' },
     { label: 'Decision log', detail: `${data.decisions.length} decisions`, state: 'ok', open: 'consolidate' },
-    { label: 'Traceability', detail: untraced > 0 ? `${untraced} ${untraced === 1 ? 'story has' : 'stories have'} no acceptance criteria` : 'Stories linked to their acceptance criteria; tests come in a later phase', state: untraced > 0 ? 'missing' : 'ok', open: 'trace' },
     { label: 'Delivery tool', detail: 'Not connected yet; not required to hand off', state: 'later' },
   ];
   if (!req.is_locked || req.status !== 'approved') {
@@ -83,15 +81,7 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
               {lines.map((l) => <PackageLine key={l.label} line={l} onOpen={(t) => navigate(`?tab=${t}`)} />)}
             </List>
             <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
-              <Button size="small" variant="outlined" onClick={() => void endpoints.exportMarkdown(req.id).then((md) => {
-                const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
-                const a = document.createElement('a');
-                a.href = url; a.download = `${req.key}-v${req.current_version_label}.md`; a.click();
-                URL.revokeObjectURL(url);
-              })}>
-                Export (Markdown)
-              </Button>
-              <ComingLater size="small" label="Export PDF" />
+              <ExportButton req={req} size="small" label="Export package" />
               <Button size="small" onClick={() => navigate('?tab=versions')}>Compare versions</Button>
             </Stack>
           </Section>
@@ -141,10 +131,10 @@ export function HandoffScreen(props: TabProps) {
   const [tick, setTick] = useState(0);
   const id = props.req.id;
   const state = useApi(async (): Promise<Data> => {
-    const [items, decisions, trace, handoffs] = await Promise.all([
-      endpoints.items(id), endpoints.decisions(id), endpoints.traceability(id), endpoints.handoffs(id),
+    const [items, decisions, handoffs] = await Promise.all([
+      endpoints.items(id), endpoints.decisions(id), endpoints.handoffs(id),
     ]);
-    return { items, decisions, trace, handoffs };
+    return { items, decisions, handoffs };
   }, `${id}|${tick}`);
   return (
     <Loadable state={state}>

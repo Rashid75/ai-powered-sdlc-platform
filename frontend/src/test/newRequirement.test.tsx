@@ -21,8 +21,8 @@ const ME: Me = {
 const PROJECT = { id: 'p1', key: 'CBP', name: 'Corporate Banking Portal' } as Project;
 
 const TEMPLATE = {
-  id: 't-pay', code: 'payment_workflow', version: 1, name: 'Payment / payroll workflow', description: null,
-  requirement_type: 'payment_workflow', is_active: true,
+  id: 't-new', code: 'new_feature', version: 1, name: 'New feature', description: null,
+  requirement_type: 'new_feature', is_active: true,
   mandatory_sections: [
     { key: 'business_objective', title: 'Business objective' },
     { key: 'user_roles', title: 'User roles' },
@@ -44,7 +44,7 @@ describe('New requirement page', () => {
     await user.click(await screen.findByRole('radio', { name: 'Form' }));
     await user.type(await screen.findByRole('textbox', { name: 'Title' }), 'Corporate beneficiary management');
     await user.click(screen.getByRole('combobox', { name: /template/i }));
-    await user.click(await screen.findByRole('option', { name: 'Payment / payroll workflow' }));
+    await user.click(await screen.findByRole('option', { name: 'New feature' }));
     await user.type(screen.getByRole('textbox', { name: 'Business objective' }), 'Pay new suppliers online');
     await user.type(screen.getByRole('textbox', { name: 'Description' }), 'Users create and manage beneficiaries.');
   }
@@ -80,7 +80,7 @@ describe('New requirement page', () => {
     expect(within(check).getByText('AI will ask')).toBeInTheDocument();
     // The type is suggested, not asked for.
     expect(screen.queryByRole('combobox', { name: 'Requirement type' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Suggested type')).toHaveTextContent('Looks like: Payment / payroll workflow');
+    expect(screen.getByLabelText('Suggested type')).toHaveTextContent('Looks like: New feature');
 
     await user.click(screen.getByRole('button', { name: '+ Approval rules' }));
     expect(box).toHaveValue('Corporate users should be able to set up standing orders so supplier payments go out monthly.\nApproval rules: ');
@@ -90,7 +90,7 @@ describe('New requirement page', () => {
     await user.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({
       title: 'Corporate users should be able to set up standing orders so supplier payments…',
-      intake_channel: 'free_text', requirement_type: 'payment_workflow', template_id: 't-pay', priority: 'medium',
+      intake_channel: 'free_text', requirement_type: 'new_feature', template_id: 't-new', priority: 'medium',
     }));
   }, 30000);
 
@@ -110,7 +110,7 @@ describe('New requirement page', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(create).toHaveBeenCalledWith('p1', expect.objectContaining({
-      title: 'Corporate beneficiary management', template_id: 't-pay', requirement_type: 'payment_workflow',
+      title: 'Corporate beneficiary management', template_id: 't-new', requirement_type: 'new_feature',
       intake_channel: 'form', business_objective: 'Pay new suppliers online',
     }));
    }, 15000);
@@ -132,7 +132,7 @@ describe('New requirement page', () => {
     vi.spyOn(endpoints, 'requirement').mockResolvedValue(REQ);
     vi.spyOn(endpoints, 'questions').mockResolvedValue([]);
     vi.spyOn(endpoints, 'analysis').mockResolvedValue({
-      run: null, profile: { type: 'Payment / payroll workflow', impact: null, impact_reason: null, systems: [], similar: [] },
+      run: null, profile: { type: 'New feature', impact: null, impact_reason: null, systems: [], similar: [] },
       findings: [], questions: { drafts: 0, mandatory: 0, optional: 0, sections: [] },
     });
     return vi.spyOn(endpoints, 'runAgent').mockResolvedValue({ id: 'run-1', status: 'queued' } as never);

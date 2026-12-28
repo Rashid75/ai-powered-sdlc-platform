@@ -34,6 +34,7 @@ import type { CodeRepository, CodeSnapshot } from '../../shared/api/types';
 import { useApi } from '../../shared/api/useApi';
 import { ActionError, Empty, Loadable } from '../../shared/ui/common';
 import { useAction } from '../../shared/ui/useAction';
+import { CodeHandlingInfo } from './CodeHandlingInfo';
 import { CodeIndexDialog } from './CodeIndexDialog';
 import { ConnectRepositoryDialog } from './ConnectRepositoryDialog';
 import { REDACTION_KINDS, SKIP_REASONS, formatSize, indexSummary, shortSha, summarise, total } from './labels';
@@ -348,7 +349,10 @@ export function SourceCode({ projectId, canManage }: { projectId: string; canMan
     <Card component="section" aria-label="Source code">
       <CardContent>
         <Stack direction="row" sx={{ gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Typography variant="h3" component="h2">Source code</Typography>
+          <Stack direction="row" sx={{ alignItems: 'center', gap: 0.5 }}>
+            <Typography variant="h3" component="h2">Source code</Typography>
+            <CodeHandlingInfo />
+          </Stack>
           <Chip size="small" variant="outlined" label={`${connected} connected repositor${connected === 1 ? 'y' : 'ies'}`} />
           <Box sx={{ flexGrow: 1 }} />
           {canManage && (

@@ -116,30 +116,29 @@ def execute(session: Session, settings: Settings, actor: Actor, run_id: UUID) ->
     agent = definition(run.agent_key)
     run.status, run.started_at = "running", datetime.now(UTC)
     session.flush()
-    ctx = gather(session, run.requirement_id, agent.context_tools)
-    system, prompt = agent.build_prompt(ctx)
-    run.input_hash = hashlib.sha256((system + prompt).encode()).hexdigest()
-    try:
-        result = ai.generate(
+
+    def ask(system: str, prompt: str) -> ai.GenerationResult:
+        return ai.execute(
             session,
             settings,
             actor,
-            task=agent.task,
+            task_key=agent.task_key,
+            step=agent.step,
+            agent_key=agent.key,
             project_id=run.project_id,
             classification=read_project_classification(session, run.requirement_id),
             system=system,
             prompt=prompt,
-            schema=agent.schema(),
-            heuristic=lambda: agent.heuristic(ctx),
+            output_model=agent.output_model,
             agent_run_id=run.id,
         )
-        try:
-            output = agent.output_model.model_validate(result.output).model_dump(mode="json")
-        except ValidationError as exc:
-            raise BusinessRuleError(
-                f"The model output did not match the {agent.name} schema "
-                f"({exc.error_count()} errors)"
-            ) from exc
+
+    ctx = gather(session, run.requirement_id, agent.context_tools)
+    system, prompt = agent.build_prompt(ctx)
+    run.input_hash = hashlib.sha256((system + prompt).encode()).hexdigest()
+    try:
+        result = ask(system, prompt)
+        output = result.output
         if agent.key == "requirement_analyst":
             output = _ground(ctx, output)
         run.provider_kind, run.provider_name, run.model_id = (
@@ -152,6 +151,8 @@ def execute(session: Session, settings: Settings, actor: Actor, run_id: UUID) ->
             result.output_tokens,
             result.cost_usd,
         )
+        if agent.key == "requirement_engineer":
+            output = _complete(run, agent, ctx, output, ask)
         with session.begin_nested():
             applied = APPLY[agent.key](session, actor, run, output)
     except AppError as exc:
@@ -172,7 +173,8 @@ def execute(session: Session, settings: Settings, actor: Actor, run_id: UUID) ->
             "provider": result.provider_kind,
             "model": result.model_id,
             "input_hash": run.input_hash,
-            "tokens": result.input_tokens + result.output_tokens,
+            "tokens": run.input_tokens + run.output_tokens,
+            "fallback_used": result.fallback_used,
         },
     )
     return run
@@ -303,6 +305,69 @@ def _ground(ctx: dict[str, Any], output: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- functional requirement per story
+
+
+def _stories_without_function(ctx: dict[str, Any], out: dict[str, Any]) -> list[dict[str, Any]]:
+    """User stories, already stored or in this draft, that no functional requirement belongs to."""
+    stored = [i for i in ctx["read_items"] if i["state"] != "rejected"]
+    covered = {i["parent_key"] for i in stored if i["type"] == "functional_requirement"}
+    covered |= {
+        i.get("parent_ref")
+        for i in out["items"]
+        if i["item_type"] == "functional_requirement" and _body_of(i) is not None
+    }
+    stories = [
+        {"ref": i["key"], "title": i["title"], "body": i["body"]}
+        for i in stored
+        if i["type"] == "user_story"
+    ] + [
+        {"ref": i["ref"], "title": i["title"], "body": i["body"]}
+        for i in out["items"]
+        if i["item_type"] == "user_story" and _body_of(i) is not None
+    ]
+    return [s for s in stories if s["ref"] not in covered]
+
+
+def _complete(
+    run: AgentRun,
+    agent: AgentDefinition,
+    ctx: dict[str, Any],
+    out: dict[str, Any],
+    ask: Callable[[str, str], ai.GenerationResult],
+) -> dict[str, Any]:
+    """Smaller models skip functional requirements even when told to write them. Ask once more,
+    only for the stories left without one. If that fails, the first draft is still kept."""
+    missing = _stories_without_function(ctx, out)
+    if not missing:
+        return out
+    system, prompt = agent.build_prompt({**ctx, "stories_without_functional_requirement": missing})
+    try:
+        more = ask(
+            f"{system}\nThis is a follow-up: the draft left the stories listed in "
+            "stories_without_functional_requirement without one. Return ONLY "
+            "functional_requirement items, at least one for each of those stories, with "
+            "parent_ref set to the story's ref. Use only what the story, the description, the "
+            "answers and the decisions say; never invent a number or a rule.",
+            prompt,
+        )
+    except AppError as exc:
+        logger.warning("functional requirement follow-up failed", extra={"reason": exc.message})
+        return out
+    run.input_tokens = (run.input_tokens or 0) + more.input_tokens
+    run.output_tokens = (run.output_tokens or 0) + more.output_tokens
+    run.cost_usd = (
+        None if run.cost_usd is None or more.cost_usd is None else run.cost_usd + more.cost_usd
+    )
+    refs = {s["ref"] for s in missing}
+    added = [
+        {**i, "ref": f"followup-{n}"}
+        for n, i in enumerate(more.output["items"])
+        if i["item_type"] == "functional_requirement" and i.get("parent_ref") in refs
+    ]
+    return {**out, "items": [*out["items"], *added]}
+
+
 # ---------------------------------------------------------------- apply output as suggestions
 
 
@@ -368,27 +433,42 @@ def _as_detail(item_type: str, body: Any) -> dict[str, str] | None:
     return {"detail": text} if text else None
 
 
+def _body_of(raw: dict[str, Any]) -> dict[str, Any] | None:
+    """The item's validated body, or None when it cannot be stored."""
+    try:
+        return requirements.validate_item_body(raw["item_type"], raw["body"])
+    except ValidationError:
+        # Models sometimes name the text field differently ("statement", "rule",
+        # "description"). For types whose body is just {detail}, keep the text rather than
+        # lose the item; anything else still fails validation and is skipped.
+        repaired = _as_detail(raw["item_type"], raw["body"])
+    try:
+        return requirements.validate_item_body(raw["item_type"], repaired or {})
+    except ValidationError:
+        return None
+
+
 def _apply_generation(session: Session, actor: Actor, run: AgentRun, out: dict[str, Any]) -> str:
     items: list[dict[str, Any]] = []
     index: dict[str, int] = {}
     skipped = 0
-    for raw in out["items"]:
+    # Stories from an earlier run (or a person) can get criteria and functional requirements too.
+    stored = {
+        i.key: i.id
+        for i in requirements.list_items(session, run.requirement_id)
+        if i.item_type == "user_story" and i.confirmation_state != "rejected"
+    }
+    # Stories first, so an item listed before its story still finds it.
+    for raw in sorted(out["items"], key=lambda i: i["item_type"] != "user_story"):
         parent = raw.get("parent_ref")
-        if raw["item_type"] == "acceptance_criterion" and parent not in index:
+        body = _body_of(raw)
+        if body is None or (
+            raw["item_type"] == "acceptance_criterion"
+            and parent not in index
+            and parent not in stored
+        ):
             skipped += 1
             continue
-        try:
-            body = requirements.validate_item_body(raw["item_type"], raw["body"])
-        except ValidationError:
-            # Models sometimes name the text field differently ("statement", "rule",
-            # "description"). For types whose body is just {detail}, keep the text rather than
-            # lose the item; anything else still fails validation and is skipped.
-            repaired = _as_detail(raw["item_type"], raw["body"])
-            try:
-                body = requirements.validate_item_body(raw["item_type"], repaired or {})
-            except ValidationError:
-                skipped += 1
-                continue
         index[raw["ref"]] = len(items)
         items.append(
             {
@@ -398,6 +478,7 @@ def _apply_generation(session: Session, actor: Actor, run: AgentRun, out: dict[s
                 "section": raw.get("section"),
                 "confidence": raw.get("confidence"),
                 "parent_ref": index.get(parent) if parent else None,
+                "parent_id": stored.get(parent) if parent else None,
                 "sources": raw.get("sources", []),
             }
         )

@@ -31,6 +31,7 @@ class QuestionSummary(BaseModel):
     due_date: date | None
     accepted_answer: str | None = None
     answers: list[str] = []
+    answered_at: datetime | None = None
 
 
 class GateCounts(BaseModel):
@@ -39,6 +40,10 @@ class GateCounts(BaseModel):
     open_conflicts: int
     open_ai_warnings: int
     assigned_roles: list[str]
+
+
+def question_link(requirement_id: UUID, question_id: UUID) -> str:
+    return service.question_link(requirement_id, question_id)
 
 
 def gate_counts(session: Session, requirement_id: UUID) -> GateCounts:
@@ -123,6 +128,30 @@ def open_questions_for_user(session: Session, user_id: UUID) -> list[QuestionSum
     return [QuestionSummary.model_validate(q, from_attributes=True) for q in rows]
 
 
+def answers_to_review(
+    session: Session, user_id: UUID, requirement_owners: dict[UUID, UUID]
+) -> list[QuestionSummary]:
+    """Questions sent for review that this person confirms or reopens (see service.confirmer_of),
+    among the given requirements (id -> owner)."""
+    if not requirement_owners:
+        return []
+    rows = session.scalars(
+        select(Question)
+        .where(Question.requirement_id.in_(list(requirement_owners)), Question.status == "answered")
+        .order_by(Question.updated_at)
+    )
+    mine = [
+        q for q in rows if service.confirmer_of(q, requirement_owners[q.requirement_id]) == user_id
+    ]
+    answers = service.answers_for(session, [q.id for q in mine])
+    return [
+        QuestionSummary.model_validate(q, from_attributes=True).model_copy(
+            update={"answered_at": max((a.created_at for a in answers.get(q.id, [])), default=None)}
+        )
+        for q in mine
+    ]
+
+
 def drafts_awaiting_review(session: Session, project_ids: Sequence[UUID] | None) -> int:
     stmt = select(func.count()).select_from(Question).where(Question.status == "draft")
     if project_ids is not None:
@@ -195,6 +224,84 @@ def confirmed_answers(session: Session, requirement_id: UUID) -> list[dict[str, 
         for q in questions_with_answers(session, requirement_id)
         if q.status == "confirmed" and q.accepted_answer
     ]
+
+
+class AnswerRecord(BaseModel):
+    """A question whose final answer was confirmed, with who confirmed it."""
+
+    key: str
+    question: str
+    answer: str
+    section: str | None
+    answered_by: UUID | None
+    confirmed_by: UUID | None
+    confirmed_at: datetime | None
+
+
+class DecisionRecord(BaseModel):
+    """A recorded decision, or a conflict a person dismissed with a reason."""
+
+    key: str
+    title: str
+    decision: str
+    rationale: str | None
+    conflict: str | None
+    decided_by: UUID
+    decided_at: datetime
+
+
+def answer_records(session: Session, requirement_id: UUID) -> list[AnswerRecord]:
+    qs = [q for q in service.questions(session, requirement_id) if q.status == "confirmed"]
+    answers = service.answers_for(session, [q.id for q in qs])
+    out = []
+    for q in qs:
+        given = answers.get(q.id, [])
+        used = next((a for a in given if a.is_accepted), given[-1] if given else None)
+        text = q.final_answer or (used.body if used else None)
+        if text:
+            out.append(
+                AnswerRecord(
+                    key=q.key,
+                    question=q.text,
+                    answer=text,
+                    section=q.section,
+                    answered_by=used.author_id if used else q.owner_id,
+                    confirmed_by=q.final_confirmed_by,
+                    confirmed_at=q.final_confirmed_at,
+                )
+            )
+    return out
+
+
+def decision_records(session: Session, requirement_id: UUID) -> list[DecisionRecord]:
+    conflicts = service.conflicts(session, requirement_id)
+    titles = {c.id: c.title for c in conflicts}
+    made = [
+        DecisionRecord(
+            key=d.key,
+            title=d.title,
+            decision=d.decision,
+            rationale=d.rationale,
+            conflict=titles.get(d.conflict_id) if d.conflict_id else None,
+            decided_by=d.decided_by,
+            decided_at=d.created_at,
+        )
+        for d in service.decisions(session, requirement_id)
+    ]
+    dismissed = [
+        DecisionRecord(
+            key="Conflict",
+            title=c.title,
+            decision="Dismissed",
+            rationale=c.resolution_note,
+            conflict=c.title,
+            decided_by=c.updated_by,
+            decided_at=c.updated_at,
+        )
+        for c in conflicts
+        if c.status == "dismissed"
+    ]
+    return made + dismissed
 
 
 def answer_warnings(session: Session, requirement_id: UUID) -> list[dict[str, Any]]:

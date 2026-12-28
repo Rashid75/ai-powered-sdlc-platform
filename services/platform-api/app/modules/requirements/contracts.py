@@ -74,6 +74,7 @@ class VersionSummary(BaseModel):
     status: str
     content_hash: str
     approved_at: datetime | None
+    change_reason: str | None = None
 
 
 class QualitySummary(BaseModel):
@@ -478,6 +479,29 @@ def record_quality_report(
 def latest_quality(session: Session, requirement_id: UUID) -> QualitySummary | None:
     reports = repository.quality_reports(session, requirement_id)
     return QualitySummary.model_validate(reports[0], from_attributes=True) if reports else None
+
+
+def version_history(session: Session, requirement_id: UUID) -> list[VersionSummary]:
+    """Every version of the requirement, newest first."""
+    return [
+        VersionSummary.model_validate(v, from_attributes=True)
+        for v in repository.versions(session, requirement_id)
+    ]
+
+
+def compare_snapshots(
+    older: dict[str, Any], newer: dict[str, Any]
+) -> tuple[list[Any], list[Any], list[Any]]:
+    """Items added, removed and changed (``{"key", "from", "to"}``) between two snapshots."""
+    return service.compare(older, newer)
+
+
+def quality_history(session: Session, requirement_id: UUID) -> list[QualitySummary]:
+    """Every quality report of the requirement, newest first."""
+    return [
+        QualitySummary.model_validate(r, from_attributes=True)
+        for r in repository.quality_reports(session, requirement_id)
+    ]
 
 
 def trace_links(session: Session, requirement_id: UUID) -> list[dict[str, Any]]:

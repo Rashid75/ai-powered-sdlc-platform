@@ -44,7 +44,7 @@ def list_agents(actor: CurrentActor, session: DbSession) -> list[AgentInfo]:
             key=a.key,
             name=a.name,
             description=a.description,
-            task=a.task,
+            task=a.task_key,
             prompt_version=a.prompt_version,
             context_tools=list(a.context_tools),
             authority_flag=a.authority_flag,

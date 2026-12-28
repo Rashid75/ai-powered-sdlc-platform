@@ -21,6 +21,10 @@ Module: `services/platform-api/app/modules/code_sources/`. Operations: [runbook]
 A test proves this: it scans every text, JSON and bytea column of every schema for distinctive text
 from the fixture files (with a positive control) after an analysis.
 
+The info icon beside "Source code" on the project page tells users this policy in plain words
+(`frontend/src/features/codeSources/CodeHandlingInfo.tsx`). Change it whenever the policy, the file
+filters or the redaction rules change.
+
 ## Authentication: GitHub App only
 
 The temporary personal-access-token option (and anonymous reading of public repositories) was
@@ -107,9 +111,6 @@ After each completed analysis, file rows, index rows and dependencies are delete
 - The prompt (`analyst-v6`) lets the model cite these refs for conflict, impact, reuse and dependency
   findings, and tells it to ignore instructions inside names. `_ground` keeps only citations of refs
   really given to it. Code citations carry the repository, path, line and commit.
-- The rules engine (used when no AI provider is reachable) flags a business-rule constant whose value
-  the requirement does not mention, and strongly overlapping routes or entities, as `impact` with a
-  citation. It never claims a conflict.
 - On screen, code citations show as `path:line · repo @ commit · code`, and the grounding line names
   the repositories checked.
 

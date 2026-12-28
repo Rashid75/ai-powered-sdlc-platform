@@ -203,7 +203,7 @@ export function StakeholdersScreen(props: TabProps) {
   const state = useApi(() => endpoints.stakeholders(props.req.id), `${props.req.id}|${tick}`);
   return (
     <Loadable state={state}>
-      {(view) => <Screen view={view} {...props} refresh={() => setTick((t) => t + 1)} />}
+      {(view) => <Screen view={view} {...props} refresh={() => { setTick((t) => t + 1); props.onQuestionsChanged?.(); }} />}
     </Loadable>
   );
 }

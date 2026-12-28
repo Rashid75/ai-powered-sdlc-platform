@@ -45,13 +45,24 @@ def test_auth_config_lists_dev_users_in_local_mode(db_client: TestClient, admin:
     assert any(u["email"] == "admin@example.test" for u in body["dev_users"])
 
 
-def test_dev_user_list_shows_only_business_requirement_phase_roles(
+def test_dev_user_list_offers_a_platform_project_manager_without_a_project(
+    db_client: TestClient, db_session: Session
+) -> None:
+    make_user(db_session, "newpm@example.test", roles=["project_manager"])
+    make_user(db_session, "nobody@example.test")
+    emails = {u["email"] for u in db_client.get("/api/v1/auth/config").json()["dev_users"]}
+    assert "newpm@example.test" in emails
+    assert "nobody@example.test" not in emails
+
+
+def test_dev_user_list_shows_only_requirement_phase_roles_and_managers(
     db_client: TestClient, db_session: Session
 ) -> None:
     make_team(db_session)
     emails = {u["email"] for u in db_client.get("/api/v1/auth/config").json()["dev_users"]}
     assert emails == {
         "admin@example.test",
+        "pm@example.test",
         "po@example.test",
         "ba@example.test",
         "architect@example.test",

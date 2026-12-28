@@ -84,6 +84,13 @@ function AddItem({ reqId, stories, onClose, onDone }: { reqId: string; stories: 
           {type === 'nfr' && [select('category', 'Category', NFR_CATEGORIES), field('target', 'Measurable target, e.g. p95 < 2 s')]}
           {type === 'constraint' && [select('category', 'Category', ['regulatory', 'technical', 'data', 'business']), field('detail', 'Detail')]}
           {type === 'edge_case' && [field('scenario', 'Scenario'), field('expected_behaviour', 'Expected behaviour')]}
+          {type === 'functional_requirement' && stories.length > 0 && (
+            <TextField select fullWidth label="For story (optional)" value={f.parent_id ?? ''}
+              onChange={(e) => setF({ ...f, parent_id: e.target.value })}>
+              <MenuItem value="">No story</MenuItem>
+              {stories.map((s) => <MenuItem key={s.id} value={s.id}>{s.key} · {s.title}</MenuItem>)}
+            </TextField>
+          )}
           {['business_rule', 'assumption', 'functional_requirement'].includes(type) && field('detail', 'Detail')}
         </Stack>
         <ActionError error={action.error} />

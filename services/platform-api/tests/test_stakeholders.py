@@ -153,6 +153,27 @@ def test_conflict_resolved_by_decision(db_client: TestClient, team: Any, req: An
     assert any("D-01" in n["title"] for n in _unread(db_client, "compliance@example.test"))
 
 
+def test_a_mention_on_a_question_opens_that_question(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}"
+    q = db_client.post(
+        f"{base}/questions", headers=BA, json={"text": "Daily limit?", "owner_id": str(team["po"])}
+    ).json()
+    db_client.post(f"{base}/questions/send", headers=BA, json={"question_ids": [q["id"]]})
+    po = as_user("po@example.test")
+    db_client.post(f"{base}/questions/{q['id']}/answers", headers=po, json={"body": "50,000"})
+    answer = db_client.get(f"{base}/questions", headers=BA).json()[0]["answers"][0]
+    for target in (("question", q["id"]), ("answer", answer["id"])):
+        body = {"body": "Please check", "mentions": [str(team["ops"])]}
+        body |= {"entity_type": target[0], "entity_id": target[1]}
+        assert db_client.post(f"{base}/comments", headers=BA, json=body).status_code == 201
+    links = [
+        n["link"] for n in _unread(db_client, "ops@example.test") if "mentioned you" in n["title"]
+    ]
+    assert links == [f"/requirements/{req['id']}?tab=questions&q={q['id']}"] * 2
+
+
 def test_comments_with_mentions(db_client: TestClient, team: Any, req: Any) -> None:
     base = f"/api/v1/requirements/{req['id']}/comments"
     r = db_client.post(
@@ -365,13 +386,13 @@ def test_ai_drafts_reviewers_edit_and_the_owner_confirms(
         json={"entity_type": "question", "entity_id": q["id"], "body": "Weekends too"},
     )
     seen: dict[str, Any] = {}
-    real_generate = stakeholders_service.ai.generate
+    real_execute = stakeholders_service.ai.execute
 
     def spy(*args: Any, **kwargs: Any) -> Any:
         seen.update(kwargs)
-        return real_generate(*args, **kwargs)
+        return real_execute(*args, **kwargs)
 
-    monkeypatch.setattr(stakeholders_service.ai, "generate", spy)
+    monkeypatch.setattr(stakeholders_service.ai, "execute", spy)
     url = f"{base}/{q['id']}"
     dev, po = as_user("dev@example.test"), as_user("po@example.test")
     # Nothing to confirm before the AI has drafted.
@@ -384,10 +405,10 @@ def test_ai_drafts_reviewers_edit_and_the_owner_confirms(
         assert db_client.post(f"{url}/final-answer/draft", headers=other).status_code == 403
     drafted = db_client.post(f"{url}/final-answer/draft", headers=BA)
     assert drafted.status_code == 200, drafted.text
-    assert drafted.json()["final_draft"] == "SAR 50,000"  # no route: offline fallback
-    assert drafted.json()["final_draft_model"] == "heuristic-v1"
+    assert drafted.json()["final_draft"] == "SAR 50,000"
+    assert drafted.json()["final_draft_model"] == "fake-model"
     assert drafted.json()["status"] == "answered"
-    assert seen["task"] == "answer_synthesis"
+    assert (seen["task_key"], seen["step"]) == ("requirement_analysis", "answer_synthesis")
     for said in ("SAR 50,000", "Reply to answer 1 by Security: Per user, per day", "Weekends too"):
         assert said in seen["prompt"]
 
@@ -441,7 +462,11 @@ def test_the_assignee_sends_for_review_and_the_owner_can_reopen(
     assert db_client.post(f"{url}/send-for-review", headers=BA).status_code == 403
     sent = db_client.post(f"{url}/send-for-review", headers=po)
     assert sent.json()["status"] == "answered"
-    assert any("ready for review" in n["title"] for n in _unread(db_client, "ba@example.test"))
+    note = next(
+        n for n in _unread(db_client, "ba@example.test") if "ready for review" in n["title"]
+    )
+    # It opens the question itself, not the list of questions.
+    assert note["link"] == f"/requirements/{req['id']}?tab=questions&q={sent.json()['id']}"
     # In review: no more answers until the owner reopens it for the assignee.
     late = {"body": "One more thing"}
     assert db_client.post(f"{url}/answers", headers=po, json=late).status_code == 409
@@ -477,7 +502,7 @@ def test_the_assignee_gets_ai_help_writing_an_answer(
     url, po = f"{base}/{q['id']}", as_user("po@example.test")
     # Only the assignee asks for help.
     assert db_client.post(f"{url}/answers/assist", headers=BA, json={}).status_code == 403
-    # With no route for the task, the offline fallback keeps their notes...
+    # The draft is built from their notes...
     notes = db_client.post(f"{url}/answers/assist", headers=po, json={"notes": "SAR 50,000"})
     assert notes.json()["answer"] == "SAR 50,000"
     # ...or, from nothing, leaves a gap for them to fill.
@@ -511,6 +536,58 @@ def test_the_owner_never_confirms_their_own_answer(
     assert db_client.post(f"{url}/final-answer/draft", headers=pm).status_code == 200
     assert db_client.post(f"{url}/confirm-question", headers=BA, json={}).status_code == 403
     assert db_client.post(f"{url}/confirm-question", headers=pm, json={}).status_code == 200
+
+
+def test_an_answer_sent_for_review_is_a_task_for_whoever_confirms_it(
+    db_client: TestClient, team: Any, req: Any
+) -> None:
+    base = f"/api/v1/requirements/{req['id']}/questions"
+    people = {n: as_user(f"{n}@example.test") for n in ("ba", "pm", "po", "admin")}
+
+    def reviews(who: str) -> list[dict[str, Any]]:
+        items = db_client.get("/api/v1/me/tasks", headers=people[who]).json()["items"]
+        return [t for t in items if t["kind"] == "review_answer"]
+
+    def ask(owner: str) -> str:
+        body = {"text": "Daily limit?", "owner_id": str(team[owner])}
+        q = db_client.post(base, headers=BA, json=body).json()
+        db_client.post(f"{base}/send", headers=people["pm"], json={"question_ids": [q["id"]]})
+        url = f"{base}/{q['id']}"
+        db_client.post(f"{url}/answers", headers=people[owner], json={"body": "SAR 50,000"})
+        return str(q["id"])
+
+    # The BA owns the requirement, so an answer from the PO waits for the BA and nobody else.
+    first = ask("po")
+    assert reviews("ba") == []  # not before it is sent for review
+    db_client.post(f"{base}/{first}/send-for-review", headers=people["po"])
+    [task] = reviews("ba")
+    assert task["title"].startswith("Review ")
+    assert "Q-01: Daily limit?" in task["title"]
+    assert task["link"] == f"/requirements/{req['id']}?tab=questions&q={first}"
+    assert task["due_date"] is None  # the due date was for answering
+    assert (task["question_key"], bool(task["answered_by"])) == ("Q-01", True)
+    assert task["answered_at"]
+    assert [reviews(n) for n in ("pm", "po", "admin")] == [[], [], []]
+
+    # Reopening gives it back to the assignee; sending it again brings the task back.
+    why = {"reason": "Per user or per account?"}
+    db_client.post(f"{base}/{first}/reopen", headers=BA, json=why)
+    assert reviews("ba") == []
+    db_client.post(f"{base}/{first}/answers", headers=people["po"], json={"body": "Per user"})
+    db_client.post(f"{base}/{first}/send-for-review", headers=people["po"])
+    assert len(reviews("ba")) == 1
+
+    # The BA's own answer waits for the PM who sent the question, never for the BA.
+    second = ask("ba")
+    db_client.post(f"{base}/{second}/send-for-review", headers=BA)
+    assert [t["link"].endswith(second) for t in reviews("pm")] == [True]
+    assert len(reviews("ba")) == 1
+
+    # Confirming finishes the task.
+    db_client.post(f"{base}/{first}/final-answer/draft", headers=BA)
+    done = db_client.post(f"{base}/{first}/confirm-question", headers=BA, json={})
+    assert done.status_code == 200, done.text
+    assert reviews("ba") == []
 
 
 def test_only_the_requirement_owner_sets_a_question_due_date(

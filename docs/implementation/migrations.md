@@ -17,7 +17,7 @@ run and `test_models_match_migrations` fails on any model/migration drift.
 | `0009_stakeholders` | `stakeholders` | assignments, questions, answers, conflicts, decisions, comments | [2–3](stage-2-3-core-domain.md) |
 | `0010_ai_providers` | `ai_providers` | providers, models, routes, usage, budgets | [4–5](stage-4-5-ai-and-agents.md) |
 | `0011_agents` | `agents` | agent configs, runs, evaluations | [4–5](stage-4-5-ai-and-agents.md) |
-| `0012_seed_local_ai` | `ai_providers` | local heuristic provider and routes | [4–5](stage-4-5-ai-and-agents.md) |
+| `0012_seed_local_ai` | `ai_providers` | local heuristic provider and routes (removed by 0034) | [4–5](stage-4-5-ai-and-agents.md) |
 | `0013_documents` | `documents` | documents, blobs, statements | [6](stage-6-7-requirement-mvp.md) |
 | `0014_workflows` | `workflows` | transitions, reviews, handoffs | [6](stage-6-7-requirement-mvp.md) |
 | `0015_integrations` | `integrations` | Jira connections, external links, sync jobs (removed by 0025) | [6](stage-6-7-requirement-mvp.md) |
@@ -36,6 +36,9 @@ run and `test_models_match_migrations` fails on any model/migration drift.
 | `0031_github_app_installations` | `code_sources` | repositories.auth_method (app/pat/public, backfilled), new `installations` table linking GitHub App installations to projects (downgrade drops both) | [code sources](code-sources.md) |
 | `0032_code_index` | `code_sources` | incremental-analysis counts, index counts and retention marker on snapshots; new `symbols` (code index: names with file and line, no code), `dependencies` and `webhook_deliveries` tables (downgrade drops them) | [code sources](code-sources.md) |
 | `0033_github_app_only` | `code_sources` | GitHub App only: `repositories.auth_method` defaults to `app`; connections still using the removed token option are marked `access_revoked` (downgrade restores the default only) | [code sources](code-sources.md) |
+| `0034_ai_task_models` | `ai_providers`, `agents` | routes merged into five tasks with fallback, limits and retries (a task keeps its model only if all its steps shared it); usage becomes the execution log (step, agent, provider, attempt, fallback, execution id); unknown prices and costs NULL; model capabilities; connection test result; Gemini gets its own provider type; the offline engine is deleted (downgrade restores it and gives it every step without a model) | [4-5](stage-4-5-ai-and-agents.md) |
+| `0035_retire_two_templates` | `policies` | the payment / payroll and regulatory change templates are no longer active; rows stay for requirements that use them (downgrade activates the newest version of each) | [2-3](stage-2-3-core-domain.md) |
+| `0036_question_notification_links` | `notifications` | links of notifications about a question open that question instead of the list (downgrade restores the list links) | [8](stage-8-business-requirement-screens.md) |
 
 Apply: `uv run alembic upgrade head` (dev DB) — the test DB is migrated by the test fixture.
 New module: `uv run python scripts/new_module_migration.py <NNNN> <slug> <schema>`.

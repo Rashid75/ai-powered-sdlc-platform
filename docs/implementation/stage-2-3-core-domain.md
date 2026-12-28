@@ -45,7 +45,7 @@ import; enforced by `tests/test_module_boundaries.py`).
 ### projects (2.1)
 - Key (2–10 uppercase), name, description, `data_classification`
   (public/internal/confidential/restricted — drives which AI providers may see content),
-  owner, status, archive. Members managed via `PUT/DELETE /projects/{id}/members`.
+  owner, status, archive. Members managed via `POST/PUT/DELETE /projects/{id}/members`.
 
 ### policies — templates (2.5)
 - Versioned templates: mandatory sections, mandatory stakeholder roles, approval roles,
@@ -55,7 +55,8 @@ import; enforced by `tests/test_module_boundaries.py`).
 - A new version deactivates older ones; requirements keep the version they started with.
 - Six seeded templates (migration `0006`): payment workflow (min 85, approvers PO +
   compliance + security), new feature (80), API integration (80), regulatory change (90),
-  UI enhancement (75), bug fix (70).
+  UI enhancement (75), bug fix (70). Migration `0035` retired payment workflow and regulatory
+  change: they cannot be chosen any more, and requirements that use them keep them.
 
 ### requirements (2.3)
 - `Requirement` (key `<PROJECT>-REQ-NNN`, stage vs status kept separate, version label,
@@ -67,7 +68,8 @@ import; enforced by `tests/test_module_boundaries.py`).
   `draft`.
 - Versioning: first approval creates baseline **1.0** and locks; `POST /changes` starts a new
   minor version and unlocks; approved items revert to `stakeholder_confirmed`.
-- Export (`GET /export?format=json|markdown`), compare versions, traceability rows.
+- Compare versions. Exports are their own module: see
+  [exports.md](exports.md).
 
 ### notifications (part of 6.4)
 - In-app notifications with optional e-mail. `APP_EMAIL_MODE=off|console|smtp`. Console mode

@@ -1,4 +1,3 @@
-from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -7,11 +6,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.errors import BusinessRuleError
-from app.modules.agents.registry import AGENTS
-from app.modules.ai_providers import adapters
 from app.modules.ai_providers.models import UsageRecord
 from app.modules.projects.models import Project
+from tests import fake_ai
 from tests.factories import as_user, make_team, make_user
 
 pytestmark = pytest.mark.db
@@ -73,7 +70,8 @@ def test_analyst_stores_findings_and_draft_questions(
     assert _run(db_client, req, "requirement_analyst").status_code == 202
     run = _latest(db_client, req)
     assert run["status"] == "succeeded", run["error"]
-    assert run["provider_kind"] == "local_heuristic"
+    assert (run["provider_kind"], run["model_id"]) == ("openai_compatible", "fake-model")
+    assert run["cost_usd"] is None  # the model has no price: unknown, not zero
     findings = db_client.get(f"/api/v1/requirements/{req['id']}/findings", headers=BA).json()
     kinds = {f["kind"] for f in findings}
     assert {"gap", "ambiguity", "risk"} <= kinds
@@ -110,6 +108,93 @@ def test_engineer_output_is_unconfirmed_suggestions(
     assert all(i["confirmation_state"] == "ai_suggestion" for i in items)
     assert all(i["agent_run_id"] == run["id"] for i in items)
     assert all(i["sources"] for i in items)
+
+
+def _generates(monkeypatch: pytest.MonkeyPatch, *answers: Any) -> list[str]:
+    """The AI gives these item lists in turn; returns the prompts it was sent."""
+    prompts: list[str] = []
+
+    def answer(prompt: str) -> dict[str, Any]:
+        prompts.append(prompt)
+        return {"summary": "Drafted.", "items": answers[len(prompts) - 1]}
+
+    monkeypatch.setitem(fake_ai.ANSWERS, "GenerationOutput", answer)
+    return prompts
+
+
+def _item(ref: str, kind: str, parent: str | None, **body: str) -> dict[str, Any]:
+    return {
+        "ref": ref,
+        "item_type": kind,
+        "title": f"Title {ref}",
+        "body": body,
+        "section": None,
+        "parent_ref": parent,
+        "confidence": 0.6,
+        "sources": [],
+    }
+
+
+STORY = {"as_a": "learner", "i_want": "a reminder", "so_that": "I practise"}
+
+
+def test_every_story_gets_a_functional_requirement(
+    db_client: TestClient, team: Any, req: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"/api/v1/requirements/{req['id']}/items"
+    # The first draft covers one of two stories (listed before its story); the AI is asked again
+    # for the other only, and anything else it adds is left out.
+    prompts = _generates(
+        monkeypatch,
+        [
+            _item("fr1", "functional_requirement", "us1", detail="Send it at the set hour"),
+            _item("us1", "user_story", None, **STORY),
+            _item("us2", "user_story", None, **STORY),
+        ],
+        [
+            _item("fr1", "functional_requirement", "us2", detail="Show the trend"),
+            _item("fr2", "functional_requirement", "us1", detail="Not asked for"),
+            _item("br1", "business_rule", None, detail="Not asked for"),
+        ],
+    )
+    _run(db_client, req, "requirement_engineer")
+    assert _latest(db_client, req)["status"] == "succeeded"
+    assert len(prompts) == 2
+    items = db_client.get(url, headers=BA).json()
+    keys = {i["id"]: i["key"] for i in items}
+    functional = [
+        (keys[i["parent_id"]], i["body"]["detail"])
+        for i in items
+        if i["item_type"] == "functional_requirement"
+    ]
+    assert functional == [("US-001", "Send it at the set hour"), ("US-002", "Show the trend")]
+    assert len(items) == 4
+
+    # A later run sees both stories covered, so it does not ask twice, and it can add criteria
+    # to a story that already exists.
+    again = _generates(
+        monkeypatch,
+        [_item("ac1", "acceptance_criterion", "US-002", given="a", when="b", then="c")],
+    )
+    _run(db_client, req, "requirement_engineer")
+    assert len(again) == 1
+    added = [
+        i for i in db_client.get(url, headers=BA).json() if i["item_type"] == "acceptance_criterion"
+    ]
+    assert [keys[i["parent_id"]] for i in added] == ["US-002"]
+
+
+def test_a_failed_follow_up_keeps_the_first_draft(
+    db_client: TestClient, team: Any, req: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts = _generates(
+        monkeypatch, [_item("us1", "user_story", None, **STORY)], [{"not": "an item"}]
+    )
+    _run(db_client, req, "requirement_engineer")
+    assert len(prompts) == 2
+    assert _latest(db_client, req)["status"] == "succeeded"
+    items = db_client.get(f"/api/v1/requirements/{req['id']}/items", headers=BA).json()
+    assert [i["item_type"] for i in items] == ["user_story"]
 
 
 def test_requester_cannot_confirm_own_ai_suggestions(
@@ -163,10 +248,9 @@ def _finish_answer(client: TestClient, req: Any, qid: str, answer: str) -> None:
 
 
 def _ai_says(monkeypatch: pytest.MonkeyPatch, **output: Any) -> None:
-    """Make the answer checker return this output (the heuristic stands in for the model)."""
+    """Make the model return this output for the answer checker."""
     out = {"summary": "Checked.", "conflicts": [], "undecided": [], **output}
-    agent = replace(AGENTS["answer_checker"], heuristic=lambda ctx: out)
-    monkeypatch.setitem(AGENTS, "answer_checker", agent)
+    monkeypatch.setitem(fake_ai.ANSWERS, "AnswerCheckOutput", lambda prompt: out)
 
 
 def _conflict(*positions: tuple[str, str], title: str = "How far back?") -> dict[str, Any]:
@@ -192,7 +276,7 @@ def test_answer_checker_needs_every_answer_confirmed(
     )
 
 
-def test_answer_checker_offline_finds_undecided_wording_and_a_follow_up_settles_it(
+def test_answer_checker_finds_undecided_wording_and_a_follow_up_settles_it(
     db_client: TestClient, team: Any, req: Any
 ) -> None:
     base = f"/api/v1/requirements/{req['id']}"
@@ -374,10 +458,14 @@ def test_classification_guard_blocks_unapproved_provider(
         },
     ).json()
     approve(
-        db_client.put(
-            "/api/v1/admin/ai/routes/requirement_analysis",
-            headers=ADMIN,
-            json={"model_pk": model["id"]},
+        SimpleNamespace(
+            status_code=202,
+            text="",
+            json=lambda: db_client.put(
+                "/api/v1/admin/ai/tasks/requirement_analysis",
+                headers=ADMIN,
+                json={"model_pk": model["id"]},
+            ).json()["pending"][0],
         )
     )
     project = db_session.get(Project, team["project"])
@@ -394,71 +482,8 @@ def test_classification_guard_blocks_unapproved_provider(
 def test_admin_ai_endpoints_require_permission(db_client: TestClient, team: Any) -> None:
     assert db_client.get("/api/v1/admin/ai/providers", headers=BA).status_code == 403
     providers = db_client.get("/api/v1/admin/ai/providers", headers=ADMIN).json()
-    assert providers[0]["kind"] == "local_heuristic"
-    routes = db_client.get("/api/v1/admin/ai/routes", headers=ADMIN).json()
-    assert len(routes) == 5
-
-
-class _FakeMessages:
-    def __init__(self, response: Any) -> None:
-        self.response = response
-        self.kwargs: dict[str, Any] = {}
-
-    def create(self, **kwargs: Any) -> Any:
-        self.kwargs = kwargs
-        return self.response
-
-
-def _spec(**overrides: Any) -> adapters.CallSpec:
-    values: dict[str, Any] = {
-        "kind": "anthropic",
-        "model_id": "claude-opus-5-5",
-        "base_url": None,
-        "api_key": "test-key",
-        "effort": "medium",
-        "max_output_tokens": 16000,
-        "inference_geo": None,
-        "allow_refusal_fallback": False,
-        "timeout_seconds": 5,
-    }
-    return adapters.CallSpec(**(values | overrides))
-
-
-def _response(stop: str, text: str = '{"ok": true}') -> Any:
-    return SimpleNamespace(
-        stop_reason=stop,
-        content=[SimpleNamespace(type="text", text=text)],
-        usage=SimpleNamespace(input_tokens=120, output_tokens=30),
-    )
-
-
-def test_anthropic_adapter_uses_structured_outputs(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = _FakeMessages(_response("end_turn"))
-    monkeypatch.setattr(adapters.anthropic, "Anthropic", lambda **_: SimpleNamespace(messages=fake))
-    out, inp, outp = adapters.call_model(
-        _spec(), system="s", prompt="p", schema={"type": "object"}, heuristic=dict
-    )
-    assert (out, inp, outp) == ({"ok": True}, 120, 30)
-    assert fake.kwargs["output_config"] == {
-        "format": {"type": "json_schema", "schema": {"type": "object"}},
-        "effort": "medium",
-    }
-    assert "fallbacks" not in fake.kwargs
-
-
-def test_anthropic_adapter_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = _FakeMessages(_response("refusal", ""))
-    monkeypatch.setattr(adapters.anthropic, "Anthropic", lambda **_: SimpleNamespace(messages=fake))
-    with pytest.raises(adapters.ModelRefusedError):
-        adapters.call_model(_spec(), system="s", prompt="p", schema={}, heuristic=dict)
-    with pytest.raises(BusinessRuleError):
-        adapters.call_model(
-            _spec(kind="openai_compatible", base_url="http://insecure"),
-            system="s",
-            prompt="p",
-            schema={},
-            heuristic=dict,
-        )
+    assert [p["name"] for p in providers] == ["Fake AI (test)"]  # none is built in
+    assert db_client.get("/api/v1/admin/ai/tasks", headers=BA).status_code == 403
 
 
 def test_abandoned_run_does_not_block_new_runs(
@@ -555,8 +580,6 @@ def test_detail_items_with_other_field_names_are_kept() -> None:
 
 
 def test_traceability_counts_sources_and_parent_stories_not_trace_links() -> None:
-    from app.modules.agents import heuristics
-
     def item(key: str, kind: str, sources: int, parent: str | None = None) -> dict[str, Any]:
         return {
             "key": key,
@@ -571,7 +594,7 @@ def test_traceability_counts_sources_and_parent_stories_not_trace_links() -> Non
             "source_count": sources,
         }
 
-    out = heuristics.quality(
+    out = fake_ai.quality(
         {
             "read_template": {"mandatory_sections": [], "min_quality_score": 80},
             "read_items": [

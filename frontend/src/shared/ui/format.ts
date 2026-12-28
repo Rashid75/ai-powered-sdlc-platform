@@ -4,7 +4,11 @@ import type { Task } from '../api/types';
 /** Words that read as acronyms ("qa_engineer" is "QA engineer", not "Qa engineer"). */
 const ACRONYMS: Record<string, string> = { qa: 'QA', ux: 'UX', ai: 'AI', api: 'API', nfr: 'NFR' };
 
+/** Codes whose plain reading would mislead or is too long. */
+const LABELS: Record<string, string> = { stakeholder_confirmed: 'Confirmed' };
+
 export function humanize(value: string): string {
+  if (LABELS[value]) return LABELS[value];
   const text = value.replace(/[_.]/g, ' ').split(' ').map((w) => ACRONYMS[w] ?? w).join(' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }

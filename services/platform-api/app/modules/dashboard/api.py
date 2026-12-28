@@ -78,7 +78,13 @@ def confirmation(requirement_id: UUID, actor: CurrentActor, session: DbSession) 
 
 class Task(BaseModel):
     kind: Literal[
-        "answer_question", "review", "sign_off", "review_drafts", "confirm_items", "fix_changes"
+        "answer_question",
+        "review_answer",
+        "review",
+        "sign_off",
+        "review_drafts",
+        "confirm_items",
+        "fix_changes",
     ]
     title: str
     requirement_id: UUID
@@ -86,6 +92,10 @@ class Task(BaseModel):
     requirement_title: str
     link: str
     due_date: date | None = None
+    # For a task about one question: its key, who answered it and when.
+    question_key: str | None = None
+    answered_by: str | None = None
+    answered_at: datetime | None = None
 
 
 class Tasks(BaseModel):
@@ -161,9 +171,34 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     requirement_title=req.title,
                     title=f"{q.key}: {q.text[:140]}",
                     due_date=q.due_date,
+                    question_key=q.key,
                     link=f"/requirements/{req.id}?tab=questions&q={q.id}",
                 )
             )
+    # Answers sent for review wait for the person who confirms them. The due date was for answering,
+    # so it does not make the review overdue.
+    editable = {r.id: r for r in visible if not r.is_locked and r.status != "rejected"}
+    to_review = stakeholders.answers_to_review(
+        session, actor.id, {r.id: r.owner_id for r in editable.values()}
+    )
+    authors = identity.get_users(session, [q.owner_id for q in to_review if q.owner_id])
+    for q in to_review:
+        req = editable[q.requirement_id]
+        author = authors.get(q.owner_id) if q.owner_id else None
+        whose = f"{author.display_name}'s answer" if author else "the answer"
+        tasks.append(
+            Task(
+                kind="review_answer",
+                requirement_id=req.id,
+                requirement_key=req.key,
+                requirement_title=req.title,
+                title=f"Review {whose} to {q.key}: {q.text[:140]}",
+                link=stakeholders.question_link(req.id, q.id),
+                question_key=q.key,
+                answered_by=author.display_name if author else None,
+                answered_at=q.answered_at,
+            )
+        )
     for req in owned:
         if req.status == "changes_requested":
             tasks.append(

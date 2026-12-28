@@ -1,5 +1,6 @@
 """Public interface of the workflows module."""
 
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -23,6 +24,29 @@ def pending_reviews_for_user(session: Session, user_id: UUID) -> list[PendingRev
     return [
         PendingReview.model_validate(r, from_attributes=True)
         for r in service.pending_reviews_for_user(session, user_id)
+    ]
+
+
+class ReviewRecord(BaseModel):
+    """One review or sign-off request on a version, and what the reviewer decided."""
+
+    kind: str
+    role: str
+    reviewer_id: UUID
+    version_label: str
+    decision: str
+    comment: str | None
+    mfa_verified: bool
+    decided_at: datetime | None
+    created_at: datetime
+
+
+def review_records(session: Session, requirement_id: UUID) -> list[ReviewRecord]:
+    """Oldest first; cancelled requests are left out."""
+    return [
+        ReviewRecord.model_validate(r, from_attributes=True)
+        for r in reversed(service.reviews_for(session, requirement_id))
+        if r.decision != "cancelled"
     ]
 
 

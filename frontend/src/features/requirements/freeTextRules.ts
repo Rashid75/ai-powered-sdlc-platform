@@ -4,18 +4,14 @@
  */
 
 export const TYPES: [string, string][] = [
-  ['payment_workflow', 'Payment / payroll workflow'],
   ['new_feature', 'New feature'],
   ['api_integration', 'API / integration'],
-  ['regulatory_change', 'Regulatory change'],
   ['ui_enhancement', 'UI enhancement'],
   ['bug_fix', 'Bug fix'],
 ];
 
-/** First match wins: regulatory wording outranks the payment it applies to. */
+/** First match wins; anything else is a new feature. */
 const TYPE_RULES: [string, RegExp][] = [
-  ['regulatory_change', /\b(regulat\w*|sama|cbuae|cbb|pdpl|aml|kyc|circular|compliance requirement)\b/i],
-  ['payment_workflow', /\b(payments?|payroll|transfers?|standing orders?|beneficiar\w*|remittance|payees?|direct debit)\b/i],
   ['api_integration', /\b(api|apis|integration|integrate|webhooks?|endpoints?|third[- ]party)\b/i],
   ['bug_fix', /\b(bug|defect|broken|crash\w*|incorrect\w*|does not work|doesn't work)\b/i],
   ['ui_enhancement', /\b(ui|screen|layout|button|usability|dashboard design)\b/i],

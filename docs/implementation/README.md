@@ -13,7 +13,7 @@ migrations, API endpoints, tests, how to verify, known limitations, and a Risk &
 | 1.5 Frontend/backend integration | [phase-1.5-integration.md](phase-1.5-integration.md) | — |
 | 2.1–2.5, 3.1–3.5 Identity, audit, projects, templates, requirements, collaboration | [stage-2-3-core-domain.md](stage-2-3-core-domain.md) | `0002`–`0009` |
 | 4.1–4.5, 5.1–5.8 AI providers and agents | [stage-4-5-ai-and-agents.md](stage-4-5-ai-and-agents.md) | `0010`–`0012` |
-| 6.1–6.10, 7.3 Requirement Phase MVP, traceability, frontend | [stage-6-7-requirement-mvp.md](stage-6-7-requirement-mvp.md) | `0013`–`0016` |
+| 6.1–6.10 Requirement Phase MVP, frontend | [stage-6-7-requirement-mvp.md](stage-6-7-requirement-mvp.md) | `0013`–`0016` |
 | Business requirement phase, one screen per stage (mocks 03–25) | [stage-8-business-requirement-screens.md](stage-8-business-requirement-screens.md) | `0017`–`0019` |
 
 Full list of revisions: [migrations.md](migrations.md).

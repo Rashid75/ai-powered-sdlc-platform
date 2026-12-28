@@ -18,6 +18,7 @@ import { useApi } from '../../../shared/api/useApi';
 import { ActionError, Empty, Loadable, Section } from '../../../shared/ui/common';
 import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
+import { unusable } from '../emptyReason';
 import { advanceTo, runAgentToEnd, type TabProps } from '../shared';
 import { AnswerCheck } from './AnswerCheck';
 import { StageFooter } from './parts';
@@ -103,6 +104,7 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
   const open = data.conflicts.filter((c) => c.status === 'open');
   const blocking = open.filter((c) => c.origin !== 'ai').length;
   const unresolved = data.questions.filter((q) => ['open', 'answered'].includes(q.status)).length;
+  const weak = unusable(data.questions).map((q) => q.key);
   const editable = can('requirement.edit') && !req.is_locked && !['in_review', 'approved', 'rejected'].includes(req.status);
   const [writing, setWriting] = useState(false);
   // A specification already exists: open it instead of asking the AI again (Regenerate is on Generate).
@@ -139,6 +141,12 @@ function Screen({ data, refresh, ...props }: { data: Data; refresh: () => void }
                 The Requirement Engineer drafts user stories, acceptance criteria, NFRs, rules and edge cases from
                 the confirmed answers and decisions. Everything it writes is a suggestion until a person confirms it.
               </Typography>
+              {weak.length > 0 && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  {weak.join(', ')} {weak.length === 1 ? 'looks' : 'look'} like test or random text. You can still generate, but the
+                  specification will have gaps.
+                </Alert>
+              )}
               {unresolved > 0 && (
                 <Alert severity="warning" sx={{ mt: 1 }}>
                   {unresolved} question{unresolved === 1 ? ' is' : 's are'} unresolved; they will be marked open in the spec.

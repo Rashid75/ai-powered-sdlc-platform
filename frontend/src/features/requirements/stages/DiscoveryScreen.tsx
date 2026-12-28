@@ -15,8 +15,8 @@ import Stack from '@mui/material/Stack';
 import Switch from '@mui/material/Switch';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
-import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import { endpoints } from '../../../shared/api/endpoints';
 import type { Question } from '../../../shared/api/types';
@@ -37,13 +37,18 @@ const COLUMNS: [string, string, (q: Question) => boolean][] = [
   ['confirmed', 'Confirmed', (q) => q.status === 'confirmed' || q.status === 'closed'],
 ];
 
-function QuestionCard({ q, onOpen }: { q: Question; onOpen: () => void }) {
+/** Sent for review, and this person is the one who confirms it or reopens it. */
+const waitsForReviewBy = (q: Question, meId: string | undefined) =>
+  q.status === 'answered' && meId !== undefined && q.confirmer_id === meId;
+
+function QuestionCard({ q, toReview, onOpen }: { q: Question; toReview: boolean; onOpen: () => void }) {
   return (
     <Card variant="outlined">
       <CardActionArea onClick={onOpen} aria-label={`Open ${q.key}`}>
         <CardContent sx={{ py: 1.25 }}>
           <Stack direction="row" sx={{ gap: 0.5, flexWrap: 'wrap', mb: 0.5, alignItems: 'center' }}>
             <Typography variant="caption" sx={{ fontWeight: 700 }}>{q.key}</Typography>
+            {toReview && <Chip size="small" color="primary" label="Waiting for your review" />}
             {q.section && <Chip size="small" variant="outlined" label={humanize(q.section)} />}
             {q.is_overdue && <Chip size="small" color="error" label="Overdue" />}
             {!q.is_overdue && q.status === 'open' && q.due_date && <Chip size="small" variant="outlined" label={`Due ${q.due_date}`} />}
@@ -59,8 +64,16 @@ function QuestionCard({ q, onOpen }: { q: Question; onOpen: () => void }) {
   );
 }
 
-interface Filters { text: string; owner: string; section: string; need: string; due: string; mine: boolean }
-const NO_FILTERS: Filters = { text: '', owner: '', section: '', need: '', due: '', mine: false };
+interface Filters { text: string; owner: string; section: string; need: string; due: string }
+const NO_FILTERS: Filters = { text: '', owner: '', section: '', need: '', due: '' };
+
+/** The "Assigned to" choice for the signed-in person: their questions and the answers they review. */
+const MINE = '__me';
+
+/** Until someone picks a filter: what is theirs, or everything when no question here is assigned to
+ * them (the answers they review are marked). */
+const startFilters = (sent: Question[], meId: string | undefined): Filters =>
+  meId && sent.some((q) => q.owner_id === meId) ? { ...NO_FILTERS, owner: MINE } : NO_FILTERS;
 
 function inDays(date: string, days: number) {
   const limit = new Date();
@@ -71,8 +84,9 @@ function inDays(date: string, days: number) {
 function matches(q: Question, f: Filters, meId: string | undefined) {
   const text = f.text.trim().toLowerCase();
   if (text && !`${q.key} ${q.text}`.toLowerCase().includes(text)) return false;
-  if (f.mine && q.owner_id !== meId) return false;
-  if (f.owner === '__none' ? q.owner_id : f.owner && q.owner_id !== f.owner) return false;
+  if (f.owner === MINE) {
+    if (q.owner_id !== meId && !waitsForReviewBy(q, meId)) return false;
+  } else if (f.owner === '__none' ? q.owner_id : f.owner && q.owner_id !== f.owner) return false;
   if (f.section && q.section !== f.section) return false;
   if (f.need === 'mandatory' && !q.is_mandatory) return false;
   if (f.need === 'optional' && q.is_mandatory) return false;
@@ -83,11 +97,11 @@ function matches(q: Question, f: Filters, meId: string | undefined) {
 }
 
 /** Filters above the board; they narrow the columns, not the progress counts. */
-function FilterBar({ questions, value, onChange, shown }: {
-  questions: Question[]; value: Filters; onChange: (f: Filters) => void; shown: number;
+function FilterBar({ questions, value, me, onChange, shown }: {
+  questions: Question[]; value: Filters; me?: { id: string; display_name: string }; onChange: (f: Filters) => void; shown: number;
 }) {
-  const owners = [...new Map(questions.filter((q) => q.owner_id).map((q) => [q.owner_id as string, q.owner_name ?? 'Unknown'])).entries()]
-    .sort((a, b) => a[1].localeCompare(b[1]));
+  const names = new Map(questions.filter((q) => q.owner_id).map((q) => [q.owner_id as string, q.owner_name ?? 'Unknown']));
+  const owners = [...names.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const sections = [...new Set(questions.map((q) => q.section).filter((x): x is string => Boolean(x)))].sort();
   const set = (k: keyof Filters) => (e: { target: { value: string } }) => onChange({ ...value, [k]: e.target.value });
   const active = JSON.stringify(value) !== JSON.stringify(NO_FILTERS);
@@ -99,6 +113,7 @@ function FilterBar({ questions, value, onChange, shown }: {
           slotProps={{ htmlInput: { 'aria-label': 'Search questions' }, input: { startAdornment: <InputAdornment position="start"><SearchOutlined fontSize="small" /></InputAdornment> } }} />
         <TextField select size="small" label="Assigned to" value={value.owner} onChange={set('owner')} sx={select}>
           <MenuItem value="">Anyone</MenuItem>
+          {me && <MenuItem value={MINE}>Me, and my reviews</MenuItem>}
           <MenuItem value="__none">Unassigned</MenuItem>
           {owners.map(([id, name]) => <MenuItem key={id} value={id}>{name}</MenuItem>)}
         </TextField>
@@ -117,8 +132,9 @@ function FilterBar({ questions, value, onChange, shown }: {
           <MenuItem value="week">Due in 7 days</MenuItem>
           <MenuItem value="none">No due date</MenuItem>
         </TextField>
-        <FormControlLabel sx={{ mr: 0 }} label="Assigned to me"
-          control={<Switch size="small" checked={value.mine} onChange={(e) => onChange({ ...value, mine: e.target.checked })} />} />
+        <FormControlLabel sx={{ mr: 0 }} label="Mine and my reviews"
+          control={<Switch size="small" checked={Boolean(me) && value.owner === MINE} disabled={!me}
+            onChange={(e) => onChange({ ...value, owner: e.target.checked ? MINE : '' })} />} />
         {active && (
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>Showing {shown} of {questions.length}</Typography>
@@ -130,7 +146,9 @@ function FilterBar({ questions, value, onChange, shown }: {
   );
 }
 
-function Board({ questions, refresh, ...props }: { questions: Question[]; refresh: () => void } & TabProps) {
+function Board({ questions, refresh, chosen, setFilters, ...props }: {
+  questions: Question[]; refresh: () => void; chosen?: Filters; setFilters: (f: Filters) => void;
+} & TabProps) {
   const { req, can, onChanged } = props;
   const [, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -138,8 +156,8 @@ function Board({ questions, refresh, ...props }: { questions: Question[]; refres
   const [notice, setNotice] = useState<string>();
   const [reviewing, setReviewing] = useState(false);
   const { me } = useSession();
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const sent = questions.filter((q) => q.status !== 'draft');
+  const filters = chosen ?? startFilters(sent, me?.user.id);
   const visible = sent.filter((q) => matches(q, filters, me?.user.id));
   const answered = sent.filter((q) => ['answered', 'confirmed', 'closed'].includes(q.status)).length;
   const mandatoryOpen = sent.filter((q) => q.is_mandatory && ['open', 'answered'].includes(q.status)).length;
@@ -193,7 +211,7 @@ function Board({ questions, refresh, ...props }: { questions: Question[]; refres
           onClose={() => setReviewing(false)} onSent={(n) => { setNotice(n); refresh(); }} />
       )}
       <ActionError error={action.error} />
-      {sent.length > 0 && <FilterBar questions={sent} value={filters} onChange={setFilters} shown={visible.length} />}
+      {sent.length > 0 && <FilterBar questions={sent} value={filters} me={me?.user} onChange={setFilters} shown={visible.length} />}
       <Grid container spacing={2}>
         {COLUMNS.map(([key, title, match]) => {
           const items = visible.filter(match);
@@ -204,7 +222,7 @@ function Board({ questions, refresh, ...props }: { questions: Question[]; refres
                 <Typography variant="h3" component="h2" sx={{ mb: 1 }}>{title} · {items.length}</Typography>
                 <Stack spacing={1}>
                   {items.length === 0 ? <Empty>{visible.length < sent.length ? 'No questions match the filters.' : 'Nothing here.'}</Empty> : items.map((q) => (
-                    <QuestionCard key={q.id} q={q} onOpen={() => setParams({ tab: 'discovery', q: q.id })} />
+                    <QuestionCard key={q.id} q={q} toReview={!req.is_locked && waitsForReviewBy(q, me?.user.id)} onOpen={() => setParams({ tab: 'discovery', q: q.id })} />
                   ))}
                 </Stack>
               </Paper>
@@ -231,19 +249,34 @@ function Board({ questions, refresh, ...props }: { questions: Question[]; refres
   );
 }
 
+/** Brings the opened question to the top of the window, below the top bar, on every visit: the
+ * header and the stages above it would otherwise push it out of sight. */
+function InView({ visit, children }: { visit: string; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (typeof box.current?.scrollIntoView === 'function') box.current.scrollIntoView({ block: 'start' });
+  }, [visit]);
+  return <Box ref={box} sx={{ scrollMarginTop: 96 }}>{children}</Box>;
+}
+
 /** Stage 4 (mocks 08, 10): the clarification board, and one question's page. */
 export function DiscoveryScreen(props: TabProps) {
   const [params] = useSearchParams();
   const qid = params.get('q');
+  // Changes with every link followed, even to the page already open: a notification must show the
+  // question as it is now, not as it was when this screen loaded.
+  const { key: visit } = useLocation();
   const [tick, setTick] = useState(0);
-  const state = useApi(() => endpoints.questions(props.req.id), `${props.req.id}|${tick}`);
+  // Kept here so a choice survives opening a question and coming back.
+  const [chosen, setFilters] = useState<Filters>();
+  const state = useApi(() => endpoints.questions(props.req.id), `${props.req.id}|${tick}|${visit}`);
   const refresh = () => { setTick((t) => t + 1); props.onQuestionsChanged?.(); };
   return (
     <Loadable state={state}>
       {(questions) => {
         const q = qid ? questions.find((x) => x.id === qid) : undefined;
-        if (qid && q) return <QuestionPage question={q} refresh={refresh} {...props} />;
-        return <Board questions={questions} refresh={refresh} {...props} />;
+        if (qid && q) return <InView visit={visit}><QuestionPage key={q.id} question={q} refresh={refresh} {...props} /></InView>;
+        return <Board questions={questions} refresh={refresh} chosen={chosen} setFilters={setFilters} {...props} />;
       }}
     </Loadable>
   );

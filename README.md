@@ -11,7 +11,7 @@ software development lifecycle — starting with **Requirement Engineering**.
 
 | Item | Value |
 |---|---|
-| Current stage | Stage 6 — Requirement Phase MVP (plus 7.3 traceability) — built, awaiting review |
+| Current stage | Stage 6 — Requirement Phase MVP — built, awaiting review |
 | Implementation log | [docs/implementation/](docs/implementation/README.md) (one file per stage, with migrations and Risk & Controls Notes) |
 | Next | Review of Stages 1.4–6.10, then Stage 7 / 8 (security hardening, deployment) |
 
@@ -82,8 +82,10 @@ uv run python -m app.scripts.seed_demo
 
 Open http://localhost:5173, pick a demo user in the top-right menu (e.g. *Bilal Analyst*), open
 project **CBP** and create a requirement. Switch to *Omar Owner*, *Carla Compliance* or
-*Sam Secure* to confirm items and sign off. AI assistants use the built-in local heuristic
-provider by default; no external AI service is called.
+*Sam Secure* to confirm items and sign off. AI assistants need a model: an administrator
+adds a provider under **AI providers** (see
+[setting up a provider](docs/implementation/stage-4-5-ai-and-agents.md#setting-up-a-provider)). Until
+then the AI steps show an error and nothing is sent to an external AI service.
 
 ```
 cd frontend

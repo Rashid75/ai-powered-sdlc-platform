@@ -31,14 +31,16 @@ def auth_config(
     """Public: tells the frontend how to sign in. Dev users are listed only in local mode."""
     if settings.auth_mode == "local":
         users, _ = repository.list_users(session, query=None, active_only=True, limit=200, offset=0)
-        # Offer only the people the business requirement phase needs (its six roles) and the
-        # administrator; specialists for later phases stay in the database but are not listed.
+        # Offer only the people the business requirement phase needs (its six roles), project
+        # managers (on the platform or in a project) and administrators; specialists for later
+        # phases stay in the database but are not listed.
+        listed = {*PHASE_ROLES, "project_manager"}
         users = [
             u
             for u in users
-            if "administrator" in u.global_roles
+            if {"administrator", "project_manager"} & set(u.global_roles)
             or any(
-                set(m.project_roles) & set(PHASE_ROLES)
+                set(m.project_roles) & listed
                 for m in repository.memberships_for_user(session, u.id)
             )
         ]

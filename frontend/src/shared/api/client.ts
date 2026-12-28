@@ -27,6 +27,18 @@ export function toApiError(error: unknown): ApiError {
   return new ApiError(0, 'unknown_error', 'Unexpected error.', null, null);
 }
 
+/** A failed file download carries the error envelope as a Blob: read it, so its message is shown. */
+async function readBlobError(error: unknown): Promise<unknown> {
+  if (error instanceof AxiosError && error.response?.data instanceof Blob) {
+    try {
+      error.response.data = JSON.parse(await error.response.data.text());
+    } catch {
+      // Not JSON: the status alone describes it.
+    }
+  }
+  return error;
+}
+
 export function createApiClient(baseURL: string = config.apiBaseUrl): AxiosInstance {
   const instance = axios.create({
     baseURL,
@@ -43,7 +55,7 @@ export function createApiClient(baseURL: string = config.apiBaseUrl): AxiosInsta
   });
   instance.interceptors.response.use(
     (response) => response,
-    (error: unknown) => Promise.reject(toApiError(error)),
+    async (error: unknown) => Promise.reject(toApiError(await readBlobError(error))),
   );
   return instance;
 }

@@ -1,28 +1,36 @@
-"""Administration of providers, models, routes and budgets (permission ai.configure).
+"""Administration of providers, models, tasks and budgets (permission ai.configure).
 
 Safeguards (each enforced here, whatever the client does):
 
 - every change needs ``ai.configure`` **and** MFA;
-- an external provider's key is only sent to hosts the deployment allows for it
-  (``APP_SECRET_HOSTS_<REF>``, see ``app.shared.secrets``); Anthropic providers have no
-  editable address;
-- four-eyes: switching on an external provider, routing a task to an external model and
-  letting a model fall back to another model are *requested* by one administrator and applied
-  only when a different administrator, with MFA, approves;
-- changing an external provider's address, key or data level switches it off; switching it
-  back on needs approval again;
-- switching anything off is immediate (the safe direction).
+- a provider's key is only sent to hosts the deployment allows for it
+  (``APP_SECRET_HOSTS_<REF>``, see ``app.shared.secrets``); only gateways have an editable
+  address;
+- four-eyes: switching on a provider, giving a task a model or a fallback model and letting a
+  provider retry declined requests on another of its models are *requested* by one administrator
+  and applied only when a different administrator, with MFA, approves;
+- changing a provider's address, key or data level switches it off; switching it back on needs
+  approval again;
+- switching anything off is immediate (the safe direction), but something tasks are using needs
+  an explicit confirmation, because those tasks stop working.
 """
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.core.errors import BusinessRuleError, ForbiddenError, NotFoundError, ValidationFailedError
-from app.modules.ai_providers.adapters import target_url
+from app.core.errors import (
+    BusinessRuleError,
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ValidationFailedError,
+)
+from app.modules.ai_providers.adapters import target_url, test_connection
 from app.modules.ai_providers.models import AIModel, Budget, ChangeRequest, Provider, TaskRoute
 from app.modules.ai_providers.schemas import (
     BudgetIn,
@@ -30,8 +38,10 @@ from app.modules.ai_providers.schemas import (
     ModelUpdate,
     ProviderIn,
     ProviderUpdate,
+    TaskIn,
 )
-from app.modules.ai_providers.service import RANK, TASKS, get_model, get_provider
+from app.modules.ai_providers.service import RANK, get_model, get_provider
+from app.modules.ai_providers.tasks import TASKS
 from app.modules.audit.contracts import diff, record_event
 from app.modules.identity import contracts as identity
 from app.modules.identity.contracts import Permission
@@ -39,8 +49,7 @@ from app.modules.notifications import contracts as notifications
 from app.shared import secrets
 from app.shared.actor import Actor
 
-LOCAL = "local_heuristic"
-# Changing any of these on an external provider switches it off until approved again.
+# Changing any of these on a provider switches it off until approved again.
 GUARDED_FIELDS = ("base_url", "secret_ref", "max_classification")
 
 
@@ -50,20 +59,20 @@ def _require_admin(session: Session, actor: Actor) -> None:
         raise ForbiddenError("Changing AI settings requires multi-factor authentication")
 
 
-def _guard_classification(kind: str, level: str, justification: str | None) -> None:
+def _guard_classification(level: str, justification: str | None) -> None:
     """Sending confidential or restricted data to a model outside the platform needs a written
     justification (e.g. DPIA reference, residency approval). Always audited."""
-    if kind != LOCAL and RANK[level] > RANK["internal"] and not justification:
+    if RANK[level] > RANK["internal"] and not justification:
         raise ValidationFailedError(
-            "Approving an external provider above 'internal' data needs a justification "
+            "Approving a provider above 'internal' data needs a justification "
             "(e.g. DPIA / data-residency approval reference)"
         )
 
 
 def _guard_address(kind: str, base_url: str | None) -> None:
-    if kind == "anthropic" and base_url:
+    if kind != "openai_compatible" and base_url:
         raise ValidationFailedError(
-            "Anthropic providers always use the official endpoint; they take no base_url"
+            "This provider type always uses its official endpoint; it takes no base_url"
         )
     if kind == "openai_compatible" and not base_url:
         raise ValidationFailedError("OpenAI-compatible providers need a base_url")
@@ -81,9 +90,7 @@ def _snapshot(p: Provider) -> dict[str, Any]:
 
 
 def ready_to_enable(p: Provider) -> list[str]:
-    """Why an external provider cannot be switched on yet (empty when it can)."""
-    if p.kind == LOCAL:
-        return []
+    """Why a provider cannot be switched on yet (empty when it can)."""
     problems = []
     if not secrets.is_configured(p.secret_ref):
         problems.append(f"APP_SECRET_{p.secret_ref} is not set on the server")
@@ -205,17 +212,17 @@ def approve(session: Session, actor: Actor, request_id: UUID, note: str | None) 
         problems = ready_to_enable(p)
         if problems:
             raise BusinessRuleError("Cannot switch it on yet: " + "; ".join(problems))
-        _guard_classification(p.kind, p.max_classification, p.classification_justification)
+        _guard_classification(p.max_classification, p.classification_justification)
         p.is_enabled, p.updated_by = True, actor.id
-    elif cr.action == "route_task":
+    elif cr.action in ("route_task", "set_fallback"):
         m = get_model(session, cr.target_id)
         p = get_provider(session, m.provider_id)
         if _snapshot(p) != cr.payload.get("snapshot"):
             _close(session, actor, cr, "cancelled", "Provider settings changed after the request")
             return cr
         if not p.is_enabled or not m.is_enabled:
-            raise BusinessRuleError("Switch on the provider and model before routing to them")
-        _apply_route(session, actor, str(cr.payload["task"]), m, p)
+            raise BusinessRuleError("Switch on the provider and model before using them")
+        _apply_model(session, actor, str(cr.payload["task"]), cr.action, m, p)
     elif cr.action == "enable_fallback":
         m = get_model(session, cr.target_id)
         m.allow_refusal_fallback, m.updated_by = True, actor.id
@@ -264,16 +271,14 @@ def create_provider(
     session: Session, actor: Actor, data: ProviderIn
 ) -> tuple[Provider, ChangeRequest | None]:
     _require_admin(session, actor)
-    _guard_classification(data.kind, data.max_classification, data.classification_justification)
+    _guard_classification(data.max_classification, data.classification_justification)
     _guard_address(data.kind, data.base_url)
-    if data.kind != LOCAL and not data.secret_ref:
-        raise ValidationFailedError("External providers need a secret_ref")
-    wants_on = data.is_enabled
-    values = data.model_dump()
-    # External providers always start switched off; switching on is a separate, approved step.
-    if data.kind != LOCAL:
-        values["is_enabled"] = False
-    p = Provider(**values, created_by=actor.id, updated_by=actor.id)
+    if not data.secret_ref:
+        raise ValidationFailedError("Providers need a secret_ref")
+    # Providers always start switched off; switching on is a separate, approved step.
+    p = Provider(
+        **{**data.model_dump(), "is_enabled": False}, created_by=actor.id, updated_by=actor.id
+    )
     session.add(p)
     session.flush()
     record_event(
@@ -290,7 +295,7 @@ def create_provider(
             "is_enabled": p.is_enabled,
         },
     )
-    request = _request_enable(session, actor, p) if wants_on and p.kind != LOCAL else None
+    request = _request_enable(session, actor, p) if data.is_enabled else None
     return p, request
 
 
@@ -311,11 +316,13 @@ def update_provider(
 ) -> tuple[Provider, ChangeRequest | None]:
     _require_admin(session, actor)
     p = get_provider(session, provider_id)
-    values = data.model_dump(exclude_unset=True)
+    values = data.model_dump(exclude_unset=True, exclude={"confirm_in_use"})
     enable = values.pop("is_enabled", None)
+    if enable is False and p.is_enabled and not data.confirm_in_use:
+        _refuse_if_used(session, _model_ids(session, p), f"Switching off {p.name}", stops=True)
     level = values.get("max_classification", p.max_classification)
     justification = values.get("classification_justification", p.classification_justification)
-    _guard_classification(p.kind, level, justification)
+    _guard_classification(level, justification)
     _guard_address(p.kind, values.get("base_url", p.base_url))
     before = {k: getattr(p, k) for k in values}
     for k, v in values.items():
@@ -329,7 +336,7 @@ def update_provider(
         and not (k == "max_classification" and RANK[str(getattr(p, k))] < RANK[str(before[k])])
     ]
     switched_off = False
-    if p.kind != LOCAL and guarded:
+    if guarded:
         _cancel_pending(session, actor, p.id, f"Provider {', '.join(guarded)} changed")
         if p.is_enabled:
             p.is_enabled, switched_off = False, True
@@ -363,24 +370,44 @@ def update_provider(
             changes={"is_enabled": {"from": True, "to": False}},
         )
     elif enable is True and not p.is_enabled:
-        if p.kind == LOCAL:
-            p.is_enabled = True
-            session.flush()
-            record_event(
-                session,
-                actor,
-                action="ai_provider.updated",
-                entity_type="ai_provider",
-                entity_id=p.id,
-                summary=f"AI provider {p.name} switched on",
-                changes={"is_enabled": {"from": False, "to": True}},
-            )
-        else:
-            request = _request_enable(session, actor, p)
+        request = _request_enable(session, actor, p)
     return p, request
 
 
+def test_provider(session: Session, actor: Actor, provider_id: UUID) -> Provider:
+    """Checks the address and key with a call that sends no content, and keeps the result. Works
+    on a provider that is still off, so it can be tested before anyone approves it."""
+    _require_admin(session, actor)
+    p = get_provider(session, provider_id)
+    try:
+        test_connection(
+            p.kind,
+            p.base_url,
+            secrets.resolve_for(p.secret_ref, target_url(p.kind, p.base_url)),
+        )
+        p.test_ok, p.test_message = True, None
+    except BusinessRuleError as exc:
+        p.test_ok, p.test_message = False, exc.message
+    p.tested_at, p.updated_by = datetime.now(UTC), actor.id
+    session.flush()
+    record_event(
+        session,
+        actor,
+        action="ai_provider.tested",
+        entity_type="ai_provider",
+        entity_id=p.id,
+        summary=f"Connection to {p.name} tested: {'working' if p.test_ok else 'failed'}",
+        changes={"ok": p.test_ok, "message": p.test_message},
+    )
+    return p
+
+
 # ---------------------------------------------------------------- models
+
+
+def _guard_capabilities(kind: str, capabilities: list[str]) -> None:
+    if kind == "anthropic" and "temperature" in capabilities:
+        raise ValidationFailedError("Claude models do not take a temperature")
 
 
 def create_model(
@@ -388,10 +415,12 @@ def create_model(
 ) -> tuple[AIModel, ChangeRequest | None]:
     _require_admin(session, actor)
     provider = get_provider(session, data.provider_id)
-    values = data.model_dump()
-    wants_fallback = values["allow_refusal_fallback"] and provider.kind != LOCAL
-    values["allow_refusal_fallback"] = False if wants_fallback else values["allow_refusal_fallback"]
-    m = AIModel(**values, created_by=actor.id, updated_by=actor.id)
+    _guard_capabilities(provider.kind, list(data.capabilities))
+    m = AIModel(
+        **{**data.model_dump(), "allow_refusal_fallback": False},
+        created_by=actor.id,
+        updated_by=actor.id,
+    )
     session.add(m)
     session.flush()
     record_event(
@@ -403,7 +432,9 @@ def create_model(
         summary=f"AI model {m.model_id} added",
         changes={"allow_refusal_fallback": m.allow_refusal_fallback},
     )
-    request = _request_fallback(session, actor, m, provider) if wants_fallback else None
+    request = (
+        _request_fallback(session, actor, m, provider) if data.allow_refusal_fallback else None
+    )
     return m, request
 
 
@@ -426,10 +457,18 @@ def update_model(
     _require_admin(session, actor)
     m = get_model(session, model_pk)
     provider = get_provider(session, m.provider_id)
-    values = data.model_dump(exclude_unset=True)
+    values = data.model_dump(exclude_unset=True, exclude={"confirm_in_use"})
+    # Null means "unknown" only for these; for the rest it means "leave as it is".
+    nullable = {"effort", "max_input_tokens", "input_cost_per_mtok", "output_cost_per_mtok"}
+    values = {k: v for k, v in values.items() if v is not None or k in nullable}
+    if values.get("is_enabled") is False and m.is_enabled and not data.confirm_in_use:
+        _refuse_if_used(session, [m.id], f"Switching off {m.display_name}", stops=True)
+    if "capabilities" in values:
+        _guard_capabilities(provider.kind, values["capabilities"])
+        if "structured_output" not in values["capabilities"]:
+            _refuse_if_used(session, [m.id], "Removing structured output")
     request = None
-    wants_fallback = values.get("allow_refusal_fallback") and not m.allow_refusal_fallback
-    if wants_fallback and provider.kind != LOCAL:
+    if values.get("allow_refusal_fallback") and not m.allow_refusal_fallback:
         values.pop("allow_refusal_fallback")
         request = _request_fallback(session, actor, m, provider)
     if values.get("allow_refusal_fallback") is False:
@@ -452,28 +491,41 @@ def update_model(
     return m, request
 
 
-def _routed_tasks(session: Session, model_ids: list[UUID]) -> list[str]:
-    if not model_ids:
-        return []
-    return sorted(
-        session.scalars(select(TaskRoute.task).where(TaskRoute.model_pk.in_(model_ids))).all()
+def _model_ids(session: Session, p: Provider) -> list[UUID]:
+    return list(session.scalars(select(AIModel.id).where(AIModel.provider_id == p.id)))
+
+
+def _refuse_if_used(
+    session: Session, model_ids: list[UUID], what: str, *, stops: bool = False
+) -> None:
+    """Refuses while a task uses one of the models as its model or fallback. With ``stops`` the
+    administrator may confirm and go ahead."""
+    routes = session.scalars(
+        select(TaskRoute).where(
+            or_(TaskRoute.model_pk.in_(model_ids), TaskRoute.fallback_model_pk.in_(model_ids))
+        )
+    ).all()
+    names = sorted(
+        TASKS[r.task].name + ("" if r.model_pk in model_ids else " (fallback)") for r in routes
+    )
+    if not names:
+        return
+    effect = (
+        "Choose another model there first, or confirm that they stop"
+        if stops
+        else "Choose another model there first"
+    )
+    raise ConflictError(
+        f"{what} affects {', '.join(names)}. {effect}.",
+        details={"tasks": names, "can_confirm": stops},
     )
 
 
-def _refuse_if_routed(session: Session, model_ids: list[UUID], what: str) -> None:
-    tasks = _routed_tasks(session, model_ids)
-    if tasks:
-        names = ", ".join(t.replace("_", " ") for t in tasks)
-        raise BusinessRuleError(
-            f"Cannot delete {what}: it handles {names}. Route those tasks elsewhere first."
-        )
-
-
 def delete_model(session: Session, actor: Actor, model_pk: UUID) -> None:
-    """Removes a model that no task is routed to. Usage history keeps the model name."""
+    """Removes a model that no task uses. Usage history keeps the model name."""
     _require_admin(session, actor)
     m = get_model(session, model_pk)
-    _refuse_if_routed(session, [m.id], f"model {m.model_id}")
+    _refuse_if_used(session, [m.id], f"Deleting {m.display_name}")
     _cancel_pending(session, actor, m.id, "Model deleted")
     snapshot = {
         "model_id": m.model_id,
@@ -494,16 +546,12 @@ def delete_model(session: Session, actor: Actor, model_pk: UUID) -> None:
 
 
 def delete_provider(session: Session, actor: Actor, provider_id: UUID) -> None:
-    """Removes a provider and its models. The local rules engine cannot be deleted, and nothing
-    routed may be deleted. Usage history keeps provider kind and model names."""
+    """Removes a provider and its models, unless a task uses one of them. Usage history keeps
+    the provider and model names."""
     _require_admin(session, actor)
     p = get_provider(session, provider_id)
-    if p.kind == LOCAL:
-        raise BusinessRuleError(
-            "The local rules engine cannot be deleted: it is the fallback for every task."
-        )
     models = list(session.scalars(select(AIModel).where(AIModel.provider_id == p.id)))
-    _refuse_if_routed(session, [m.id for m in models], f"provider {p.name}")
+    _refuse_if_used(session, [m.id for m in models], f"Deleting {p.name}")
     for m in models:
         _cancel_pending(session, actor, m.id, "Provider deleted")
     _cancel_pending(session, actor, p.id, "Provider deleted")
@@ -530,68 +578,154 @@ def delete_provider(session: Session, actor: Actor, provider_id: UUID) -> None:
     )
 
 
-# ---------------------------------------------------------------- routes and budgets
+# ---------------------------------------------------------------- tasks and budgets
 
 
-def set_route(
-    session: Session, actor: Actor, task: str, model_pk: UUID, enabled: bool
-) -> ChangeRequest | None:
-    """Routing a task to the local engine (or switching a route off) applies at once; routing
-    it to an external model sends requirement content out, so it needs a second admin."""
+def set_task(session: Session, actor: Actor, key: str, data: TaskIn) -> list[ChangeRequest]:
+    """Saves a task's settings. Limits, and removing a model, apply at once. A new model or
+    fallback sends content somewhere new, so it waits for a second administrator: the requests
+    are returned and the previous model stays until then."""
     _require_admin(session, actor)
-    if task not in TASKS:
-        raise ValidationFailedError(f"Unknown task {task}")
-    model = get_model(session, model_pk)
-    provider = get_provider(session, model.provider_id)
-    if enabled and (not provider.is_enabled or not model.is_enabled):
-        raise BusinessRuleError("Enable the provider and model before routing a task to them")
-    if enabled and provider.kind != LOCAL:
-        return _open_request(
+    if key not in TASKS:
+        raise NotFoundError("Unknown AI task")
+    if data.fallback_model_pk and data.fallback_model_pk == data.model_pk:
+        raise ValidationFailedError("The fallback must be a different model")
+    if data.fallback_model_pk and not data.model_pk:
+        raise ValidationFailedError("Choose a model before a fallback")
+    route = _route(session, actor, key)
+    requests: list[ChangeRequest] = []
+    wanted: tuple[tuple[str, UUID | None, UUID | None], ...] = (
+        ("route_task", route.model_pk, data.model_pk),
+        ("set_fallback", route.fallback_model_pk, data.fallback_model_pk),
+    )
+    values: dict[str, Any] = {
+        "temperature": data.temperature,
+        "max_output_tokens": data.max_output_tokens,
+        "timeout_seconds": data.timeout_seconds,
+        "retry_count": data.retry_count,
+        "is_enabled": data.is_active,
+    }
+    for action, current, model_pk in wanted:
+        if model_pk != current:
+            _cancel_task_requests(session, actor, key, action, keep=model_pk)
+        if model_pk is None:
+            values[_COLUMN[action]] = None
+        elif model_pk != current:
+            requests.append(_request_model(session, actor, key, action, model_pk))
+    before = {k: _plain(getattr(route, k)) for k in values}
+    for k, v in values.items():
+        setattr(route, k, v)
+    session.flush()
+    changes = diff(before, {k: _plain(v) for k, v in values.items()})
+    if changes:
+        route.updated_by = actor.id
+        session.flush()
+        record_event(
             session,
             actor,
-            "route_task",
-            model.id,
-            {"task": task, "snapshot": _snapshot(provider)},
-            f"Send '{task.replace('_', ' ')}' to {provider.name} / {model.model_id} "
-            f"(data up to {provider.max_classification})",
+            action="ai_task.updated",
+            entity_type="ai_task",
+            entity_id=route.id,
+            summary=f"AI settings of {TASKS[key].name} changed",
+            changes=changes,
         )
-    _apply_route(session, actor, task, model, provider, enabled)
-    return None
+    return requests
 
 
-def _apply_route(
-    session: Session,
-    actor: Actor,
-    task: str,
-    model: AIModel,
-    provider: Provider,
-    enabled: bool = True,
-) -> TaskRoute:
-    route = session.scalar(select(TaskRoute).where(TaskRoute.task == task))
-    previous = None
+# The setting each approval fills in.
+_COLUMN = {"route_task": "model_pk", "set_fallback": "fallback_model_pk"}
+
+
+def _plain(value: Any) -> Any:
+    """For the audit trail: 0.20 and 0.2 are the same setting."""
+    if isinstance(value, Decimal):
+        return float(value)
+    return str(value) if isinstance(value, UUID) else value
+
+
+def _route(session: Session, actor: Actor, key: str) -> TaskRoute:
+    route = session.scalar(select(TaskRoute).where(TaskRoute.task == key))
     if route is None:
         route = TaskRoute(
-            task=task,
-            model_pk=model.id,
-            is_enabled=enabled,
+            task=key,
+            is_enabled=True,
+            timeout_seconds=60,
+            retry_count=1,
             created_by=actor.id,
             updated_by=actor.id,
         )
         session.add(route)
-    else:
-        previous = str(route.model_pk)
-        route.model_pk, route.is_enabled, route.updated_by = model.id, enabled, actor.id
+        session.flush()
+    return route
+
+
+def _cancel_task_requests(
+    session: Session, actor: Actor, key: str, action: str, keep: UUID | None
+) -> None:
+    """A task has at most one open request for its model and one for its fallback."""
+    for cr in session.scalars(
+        select(ChangeRequest).where(
+            ChangeRequest.action == action, ChangeRequest.status == "pending"
+        )
+    ):
+        if cr.payload.get("task") == key and cr.target_id != keep:
+            _close(session, actor, cr, "cancelled", "Another choice was made for this task")
+
+
+def _request_model(
+    session: Session, actor: Actor, key: str, action: str, model_pk: UUID
+) -> ChangeRequest:
+    model = get_model(session, model_pk)
+    provider = get_provider(session, model.provider_id)
+    if not provider.is_enabled or not model.is_enabled:
+        raise BusinessRuleError("Switch on the provider and model before giving them a task")
+    if "structured_output" not in model.capabilities:
+        raise ValidationFailedError(
+            f"{model.display_name} cannot be used: every AI task needs structured output"
+        )
+    target = f"{provider.name} / {model.display_name}"
+    name = TASKS[key].name
+    what = (
+        f"Use {target} for {name}"
+        if action == "route_task"
+        else f"Use {target} as the fallback for {name}"
+    )
+    return _open_request(
+        session,
+        actor,
+        action,
+        model.id,
+        {"task": key, "snapshot": _snapshot(provider)},
+        f"{what} (data up to {provider.max_classification})",
+    )
+
+
+def _apply_model(
+    session: Session, actor: Actor, key: str, action: str, model: AIModel, provider: Provider
+) -> None:
+    if key not in TASKS:
+        raise BusinessRuleError("This AI task no longer exists")
+    route = _route(session, actor, key)
+    if "structured_output" not in model.capabilities:
+        raise BusinessRuleError("This model can no longer be used: it needs structured output")
+    other = route.fallback_model_pk if action == "route_task" else route.model_pk
+    if other == model.id:
+        raise BusinessRuleError("The model and its fallback must be different")
+    column = _COLUMN[action]
+    previous = getattr(route, column)
+    setattr(route, column, model.id)
+    route.updated_by = actor.id
     session.flush()
+    role = "model" if action == "route_task" else "fallback"
     record_event(
         session,
         actor,
-        action="ai_route.set",
-        entity_type="ai_route",
+        action="ai_task.updated",
+        entity_type="ai_task",
         entity_id=route.id,
-        summary=f"Task {task} routed to {provider.name} / {model.model_id}",
-        changes={"model": {"from": previous, "to": str(model.id)}, "enabled": enabled},
+        summary=f"{TASKS[key].name}: {role} is now {provider.name} / {model.model_id}",
+        changes={column: {"from": _plain(previous), "to": str(model.id)}},
     )
-    return route
 
 
 def set_budget(session: Session, actor: Actor, data: BudgetIn) -> Budget:

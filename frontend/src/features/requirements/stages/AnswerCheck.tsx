@@ -194,9 +194,6 @@ export function AnswerCheck({ req, warnings, questions, members, runs, canRun, c
           <Typography variant="body2" color="text.secondary">Available once every question is confirmed ({unresolved} left).</Typography>
         )}
         {stale && unresolved === 0 && <Alert severity="info">An answer was confirmed after the last check. Check again to include it.</Alert>}
-        {last?.provider_kind === 'local_heuristic' && (
-          <Alert severity="warning">This check ran offline: it only looked for undecided wording, not for contradictions.</Alert>
-        )}
         <ActionError error={action.error} />
         {open.map((w) => {
           const Kind = w.kind === 'undecided' ? UndecidedCard : ConflictCard;

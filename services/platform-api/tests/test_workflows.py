@@ -329,6 +329,10 @@ def test_report_missing_requirement(db_client: TestClient, ready_req: Any) -> No
         n["title"] for n in db_client.get("/api/v1/me/notifications", headers=PO).json()["items"]
     ]
     assert any(raised[0]["key"] in t for t in titles)
+    # The requirement owner is told too, and the link opens the new question.
+    notes = db_client.get("/api/v1/me/notifications", headers=BA).json()["items"]
+    told = next(n for n in notes if "reported a missing requirement" in n["title"])
+    assert told["link"].endswith(f"?tab=questions&q={raised[0]['id']}")
     # Elicitation is not done until the new question is confirmed: no consolidating, no review.
     move = {"to_stage": "consolidation", "reason": "Consolidating"}
     blocked = db_client.post(f"{base}/transitions", headers=BA, json=move)
@@ -452,3 +456,24 @@ def test_rejecting_tells_the_owner_why(db_client: TestClient, ready_req: Any) ->
     assert rejected["body"] == "Out of scope for 2027\nReplaced by REQ-004"
     # Rejecting is final: it leaves no checklist to work through.
     assert db_client.get(f"{base}/change-requests", headers=BA).json() == []
+
+
+def test_owner_who_is_the_only_approver_cannot_be_reviewed_until_the_owner_changes(
+    db_client: TestClient, ready_req: Any
+) -> None:
+    base, team = ready_req["base"], ready_req["team"]
+    for a in db_client.get(f"{base}/stakeholders", headers=BA).json()["assignments"]:
+        if a["role"] != "product_owner":
+            db_client.delete(f"{base}/stakeholders/{a['id']}", headers=BA)
+    r = db_client.patch(base, headers=BA, json={"owner_id": str(team["po"])})
+    assert r.status_code == 200, r.text
+    told = db_client.get("/api/v1/me/notifications", headers=PO).json()["items"]
+    assert any(n["title"].startswith("You now own ") for n in told)
+
+    blocked = db_client.post(f"{base}/send-for-review", headers=BA, json={})
+    assert blocked.status_code == 409
+    assert "change the owner" in blocked.json()["error"]["message"]
+
+    db_client.patch(base, headers=PO, json={"owner_id": str(team["ba"])})
+    [review] = _send_for_review(db_client, base)
+    assert review["reviewer_id"] == str(team["po"])

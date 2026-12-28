@@ -1,4 +1,3 @@
-import DownloadOutlined from '@mui/icons-material/DownloadOutlined';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
@@ -20,6 +19,7 @@ import { ActionError, EmptyState, Loadable, PanelHeader, StatusChip } from '../.
 import { humanize } from '../../../shared/ui/format';
 import { edge, muted } from '../../../shared/ui/styles';
 import { useAction } from '../../../shared/ui/useAction';
+import { ExportButton } from '../../exports/ExportDialog';
 import { STAGE_LABELS, type TabProps } from '../shared';
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -29,18 +29,7 @@ export function VersionsTab({ req, onChanged, can }: TabProps) {
   const versions = useApi(() => endpoints.versions(req.id), req.id);
   const history = useApi(() => endpoints.transitions(req.id), `${req.id}|t`);
   const [reason, setReason] = useState('');
-  const exporting = useAction();
   const change = useAction();
-  const download = () =>
-    void exporting.run(async () => {
-      const text = await endpoints.exportMarkdown(req.id);
-      const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${req.key}-v${req.current_version_label}.md`;
-      a.click();
-      URL.revokeObjectURL(url);
-    });
   return (
     <Stack spacing={3}>
       {can('requirement.edit') && req.status === 'approved' && (
@@ -63,12 +52,7 @@ export function VersionsTab({ req, onChanged, can }: TabProps) {
       )}
       <Card>
         <PanelHeader title="Versions" count={versions.data ? String(versions.data.length) : undefined}
-          action={(
-            <Button size="small" variant="outlined" startIcon={<DownloadOutlined />} disabled={exporting.busy} onClick={download}>
-              Export Markdown
-            </Button>
-          )} />
-        <Box sx={{ px: 2.5 }}><ActionError error={exporting.error} /></Box>
+          action={<ExportButton req={req} size="small" />} />
         <Loadable state={versions}>
           {(list) => (
             <TableContainer>

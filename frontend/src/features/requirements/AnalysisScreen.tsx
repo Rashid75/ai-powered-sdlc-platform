@@ -55,7 +55,8 @@ function Sources({ citations, projectId }: { citations: Citation[]; projectId: s
           label={c.status === 'code'
             ? `${c.path ?? c.ref}:${c.line ?? ''} · ${c.title} · code`
             : `${c.ref} · ${c.title} · ${CITED_AS[c.status] ?? 'in progress'}`}
-          sx={{ maxWidth: '100%' }} />
+          // Long file paths wrap inside the chip, so the line number and commit stay readable.
+          sx={{ maxWidth: '100%', height: 'auto', '& .MuiChip-label': { whiteSpace: 'normal', overflowWrap: 'anywhere', py: 0.25 } }} />
       ))}
     </Stack>
   );
@@ -102,15 +103,16 @@ function FindingRow({ finding, req, can, onChanged }: { finding: Finding } & Tab
   const open = !req.is_locked;
   return (
     <Box sx={{ py: 2, px: 2.5 }}>
-      <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 2, alignItems: { md: 'flex-start' } }}>
+      <Stack direction={{ xs: 'column', md: 'row' }} sx={{ gap: 2, alignItems: 'flex-start', flexWrap: { md: 'wrap' } }}>
         <Chip
           size="small"
           label={KIND_LABEL[finding.kind] ? `${KIND_LABEL[finding.kind]} · ${finding.severity}` : finding.severity}
           color={SEVERITY_COLOR[finding.severity as keyof typeof SEVERITY_COLOR] ?? 'default'}
           variant="outlined"
-          sx={{ textTransform: 'capitalize', minWidth: 72, flexShrink: 0 }}
+          sx={{ textTransform: 'capitalize', minWidth: { xs: 72, md: 128 }, flexShrink: 0 }}
         />
-        <Box sx={{ flexGrow: 1 }}>
+        {/* Shrinks to make room for the buttons; when too narrow for both, the buttons go below. */}
+        <Box sx={{ minWidth: 0, maxWidth: '100%', flex: { md: '1 1 300px' } }}>
           <Typography sx={{ fontWeight: 600 }}>{finding.title ?? finding.text}</Typography>
           {finding.title && <Typography variant="body2" color="text.secondary">{finding.text}</Typography>}
           {finding.citations && finding.citations.length > 0 && <Sources citations={finding.citations} projectId={req.project_id} />}
@@ -121,7 +123,7 @@ function FindingRow({ finding, req, can, onChanged }: { finding: Finding } & Tab
           )}
         </Box>
         {open && (
-          <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+          <Stack direction="row" spacing={1} sx={{ flexShrink: 0, ml: { md: 'auto' } }}>
             {can('requirement.edit') && (
               <Button variant="outlined" color="inherit" size="small" disabled={action.busy}
                 onClick={() => void action.run(
@@ -296,7 +298,6 @@ export function AnalysisScreen(props: TabProps) {
             </CardContent></Card>
           );
         }
-        const local = run.provider_kind === 'local_heuristic';
         return (
           <Grid container spacing={3}>
             <Grid size={{ xs: 12, lg: 8 }}>
@@ -305,7 +306,7 @@ export function AnalysisScreen(props: TabProps) {
                   <CardContent>
                     <Stack direction="row" sx={{ justifyContent: 'space-between', alignItems: 'center', mb: 1.5, gap: 1, flexWrap: 'wrap' }}>
                       <Chip size="small" color="secondary" variant="outlined"
-                        label={`Requirement Analyst · ${local ? 'Local rules' : 'AI'}`} />
+                        label="Requirement Analyst · AI" />
                       <Typography variant="body2" color="text.secondary">
                         {running ? 'Running…' : `Ran ${ranAgo(run.finished_at ?? run.created_at)} on ${run.sources} source${run.sources === 1 ? '' : 's'}`}
                       </Typography>
@@ -342,7 +343,7 @@ export function AnalysisScreen(props: TabProps) {
                     {run.status === 'succeeded' && <ActionError error={action.error} />}
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
                       Suggestions only: nothing here is confirmed until a person reviews it.
-                      {' '}{local ? 'Produced by the built-in rules (no external model).' : `Model ${run.model_id ?? 'unknown'}`} · prompt {run.prompt_version}
+                      {' '}{`Model ${run.model_id ?? 'unknown'}`} · prompt {run.prompt_version}
                     </Typography>
                   </CardContent>
                 </Card>

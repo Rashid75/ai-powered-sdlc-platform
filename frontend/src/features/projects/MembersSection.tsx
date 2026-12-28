@@ -1,7 +1,7 @@
 import SearchOutlined from '@mui/icons-material/SearchOutlined';
 import Alert from '@mui/material/Alert';
-import Autocomplete from '@mui/material/Autocomplete';
 import Avatar from '@mui/material/Avatar';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import Checkbox from '@mui/material/Checkbox';
@@ -10,9 +10,6 @@ import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
 import DialogTitle from '@mui/material/DialogTitle';
-import FormControlLabel from '@mui/material/FormControlLabel';
-import FormGroup from '@mui/material/FormGroup';
-import FormLabel from '@mui/material/FormLabel';
 import InputAdornment from '@mui/material/InputAdornment';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -27,84 +24,81 @@ import Typography from '@mui/material/Typography';
 import { useState } from 'react';
 
 import { endpoints } from '../../shared/api/endpoints';
-import type { DirectoryUser, Member } from '../../shared/api/types';
+import type { Member } from '../../shared/api/types';
 import { useApi } from '../../shared/api/useApi';
 import { ActionError, Loadable, PanelHeader } from '../../shared/ui/common';
 import { humanize } from '../../shared/ui/format';
 import { useAction } from '../../shared/ui/useAction';
+import { AddMembersDialog } from './AddMembersDialog';
+import { MEMBER_ROLES, PHASE_ROLES, ROLE_HELP, initials, signOffGaps } from './memberRoles';
+import { SignOffGap } from './SignOffGap';
 
-/** The roles people take in the business requirement phase (as the API's phase roles), plus the
- * project manager who looks after the project. Other specialists join in later phases. */
-const PHASE_ROLES = [
-  'product_owner',
-  'business_analyst',
-  'compliance_officer',
-  'security',
-  'solution_architect',
-  'qa_engineer',
-] as const;
-const MEMBER_ROLES = ['project_manager', ...PHASE_ROLES];
-
-function RolesDialog({ projectId, member, existing, onClose, onSaved }: {
+function RolesDialog({ projectId, member, onClose, onSaved }: {
   projectId: string;
-  /** Editing this member's roles; adding a new person when undefined. */
-  member?: Member;
-  existing: string[];
+  member: Member;
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [person, setPerson] = useState<DirectoryUser | null>(null);
-  const [roles, setRoles] = useState<string[]>(member?.project_roles.filter((r) => MEMBER_ROLES.includes(r)) ?? []);
-  const directory = useApi(() => (member ? Promise.resolve(null) : endpoints.directory()), `${projectId}|${member?.user_id ?? 'new'}`);
+  const [roles, setRoles] = useState<string[]>(member.project_roles.filter((r) => MEMBER_ROLES.includes(r)));
   const action = useAction();
-  const options = (directory.data?.items ?? []).filter((u) => !existing.includes(u.id));
-  const userId = member?.user_id ?? person?.id;
   // Roles from later phases that this person already holds are kept as they are.
-  const others = member?.project_roles.filter((r) => !MEMBER_ROLES.includes(r)) ?? [];
+  const others = member.project_roles.filter((r) => !MEMBER_ROLES.includes(r));
   const toggle = (r: string) => setRoles((cur) => (cur.includes(r) ? cur.filter((x) => x !== r) : [...cur, r]));
   return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>{member ? `Roles for ${member.display_name}` : 'Add member'}</DialogTitle>
+    <Dialog open onClose={onClose} fullWidth maxWidth="sm" aria-labelledby="member-roles-title">
+      <DialogTitle id="member-roles-title">Roles for {member.display_name}</DialogTitle>
       <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          {!member && (
-            <Autocomplete
-              options={options}
-              loading={directory.loading}
-              value={person}
-              onChange={(_, v) => setPerson(v)}
-              getOptionLabel={(u) => `${u.display_name}${u.job_title ? ` · ${u.job_title}` : ''}`}
-              isOptionEqualToValue={(a, b) => a.id === b.id}
-              renderInput={(params) => <TextField {...params} label="Person" placeholder="Search by name or email" />}
-            />
-          )}
-          <div>
-            <FormLabel component="legend">Project roles</FormLabel>
-            <FormGroup>
-              {MEMBER_ROLES.map((r) => (
-                <FormControlLabel key={r} label={humanize(r)}
-                  control={<Checkbox checked={roles.includes(r)} onChange={() => toggle(r)} />} />
-              ))}
-            </FormGroup>
-            <Typography variant="caption" color="text.secondary">
-              The roles the business requirement phase needs. A role decides what the person can do in this project.
-            </Typography>
-          </div>
-          <ActionError error={action.error} />
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          A role decides what the person can do in this project.
+        </Typography>
+        <Stack spacing={0.5}>
+          {MEMBER_ROLES.map((r) => (
+            <Box key={r} component="label" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, py: 0.5, cursor: 'pointer' }}>
+              <Checkbox size="small" checked={roles.includes(r)} onChange={() => toggle(r)} slotProps={{ input: { 'aria-label': humanize(r) } }} />
+              <div>
+                <Typography variant="body2" sx={{ fontWeight: 600 }}>{humanize(r)}</Typography>
+                <Typography variant="body2" color="text.secondary">{ROLE_HELP[r]}</Typography>
+              </div>
+            </Box>
+          ))}
         </Stack>
+        <ActionError error={action.error} />
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" disabled={!userId || roles.length === 0 || action.busy}
-          onClick={() => userId && void action.run(() => endpoints.saveMember(projectId, userId, [...roles, ...others]), onSaved)}>
-          {member ? 'Save' : 'Add'}
+        <Button variant="contained" disabled={roles.length === 0 || action.busy}
+          onClick={() => void action.run(() => endpoints.saveMember(projectId, member.user_id, [...roles, ...others]), onSaved)}>
+          Save
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-const initials = (name: string) => name.split(/\s+/).slice(0, 2).map((w) => w.charAt(0)).join('').toUpperCase();
+/** Asked before someone is taken out of the project. */
+function RemoveDialog({ projectId, member, onClose, onRemoved }: {
+  projectId: string; member: Member; onClose: () => void; onRemoved: () => void;
+}) {
+  const action = useAction();
+  return (
+    <Dialog open onClose={onClose} fullWidth maxWidth="xs" aria-labelledby="remove-member-title">
+      <DialogTitle id="remove-member-title">Remove {member.display_name}?</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2">
+          They lose their roles in this project. Their account and everything they wrote are kept, and you can add them again later.
+        </Typography>
+        <ActionError error={action.error} />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="contained" color="error" disabled={action.busy}
+          onClick={() => void action.run(() => endpoints.removeMember(projectId, member.user_id), onRemoved)}>
+          Remove
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
 
 /** Who belongs to a project and in which roles. Managing it needs project.manage (project
  * manager, product owner or administrator); the API enforces this and audits every change. */
@@ -113,8 +107,12 @@ const PAGE_SIZES = [10, 25, 50];
 export function MembersSection({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const [tick, setTick] = useState(0);
   const members = useApi(() => endpoints.members(projectId), `${projectId}|${tick}`);
-  const [editing, setEditing] = useState<Member | 'new' | null>(null);
-  const action = useAction();
+  // Templates say who signs off. If they cannot be read, the page works without the warning.
+  const templates = useApi(() => endpoints.templates(), 'templates');
+  const [editing, setEditing] = useState<Member | null>(null);
+  const [removing, setRemoving] = useState<Member | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState<string>();
   const refresh = () => setTick((t) => t + 1);
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -130,13 +128,14 @@ export function MembersSection({ projectId, canManage }: { projectId: string; ca
                 htmlInput: { 'aria-label': 'Search members' },
                 input: { startAdornment: <InputAdornment position="start"><SearchOutlined fontSize="small" /></InputAdornment> },
               }} />
-            {canManage && <Button size="small" variant="contained" sx={{ whiteSpace: 'nowrap' }} onClick={() => setEditing('new')}>+ Add member</Button>}
+            {canManage && <Button size="small" variant="contained" sx={{ whiteSpace: 'nowrap' }} onClick={() => { setNotice(undefined); setAdding(true); }}>+ Add members</Button>}
           </Stack>
         } />
       <Loadable state={members}>
         {(list) => {
           const held = new Set(list.flatMap((m) => m.project_roles));
-          const missing = PHASE_ROLES.filter((r) => !held.has(r));
+          const gaps = signOffGaps(templates.data ?? [], list.map((m) => ({ name: m.display_name, roles: m.project_roles })));
+          const missing = PHASE_ROLES.filter((r) => !held.has(r) && !gaps.some((g) => g.role === r));
           const term = search.trim().toLowerCase();
           const found = term
             ? list.filter((m) => [m.display_name, m.email, m.job_title ?? '', ...m.project_roles.map(humanize)]
@@ -145,6 +144,8 @@ export function MembersSection({ projectId, canManage }: { projectId: string; ca
           const visible = found.slice(page * pageSize, page * pageSize + pageSize);
           return (
             <>
+              {notice && <Alert severity="success" sx={{ m: 2.5 }} onClose={() => setNotice(undefined)}>{notice}</Alert>}
+              {gaps.length > 0 && <Box sx={{ mx: 2.5, mt: 2.5 }}><SignOffGap gaps={gaps} /></Box>}
               {missing.length > 0 && (
                 <Alert severity="info" sx={{ m: 2.5 }}>
                   Nobody in this project is a {missing.map(humanize).join(', ')} yet. Templates may require these
@@ -191,10 +192,7 @@ export function MembersSection({ projectId, canManage }: { projectId: string; ca
                         {canManage && (
                           <TableCell align="right" sx={{ pr: 2.5, whiteSpace: 'nowrap' }}>
                             <Button size="small" onClick={() => setEditing(m)}>Edit roles</Button>
-                            <Button size="small" color="error" disabled={action.busy}
-                              onClick={() => void action.run(() => endpoints.removeMember(projectId, m.user_id), refresh)}>
-                              Remove
-                            </Button>
+                            <Button size="small" color="error" onClick={() => { setNotice(undefined); setRemoving(m); }}>Remove</Button>
                           </TableCell>
                         )}
                       </TableRow>
@@ -209,11 +207,18 @@ export function MembersSection({ projectId, canManage }: { projectId: string; ca
                   onRowsPerPageChange={(e) => { setPageSize(Number(e.target.value)); setPage(0); }}
                   sx={{ borderTop: 1, borderColor: 'divider' }} />
               )}
-              <ActionError error={action.error} />
+              {adding && (
+                <AddMembersDialog projectId={projectId} members={list} templates={templates.data ?? []}
+                  onClose={() => setAdding(false)}
+                  onAdded={(names) => { setAdding(false); setNotice(`Added ${names.join(', ')}.`); refresh(); }} />
+              )}
               {editing && (
-                <RolesDialog projectId={projectId} member={editing === 'new' ? undefined : editing}
-                  existing={list.map((m) => m.user_id)} onClose={() => setEditing(null)}
+                <RolesDialog projectId={projectId} member={editing} onClose={() => setEditing(null)}
                   onSaved={() => { setEditing(null); refresh(); }} />
+              )}
+              {removing && (
+                <RemoveDialog projectId={projectId} member={removing} onClose={() => setRemoving(null)}
+                  onRemoved={() => { setRemoving(null); refresh(); }} />
               )}
             </>
           );

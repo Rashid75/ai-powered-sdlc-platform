@@ -377,14 +377,3 @@ class QualityReportOut(BaseModel):
     issues: list[dict[str, Any]]
     agent_run_id: UUID | None
     created_at: datetime
-
-
-class TraceRow(BaseModel):
-    requirement_key: str
-    story_key: str | None
-    story_title: str | None
-    criterion_key: str | None
-    criterion_title: str | None
-    tests: list[str]
-    external_issues: list[str]
-    gap: str | None

@@ -1,15 +1,13 @@
-"""Agent registry. Each agent declares: the gateway task it uses, the read-only context tools it
-may call, the AI-authority flag that must be on, its prompt (versioned in code) and output schema,
-and a deterministic heuristic. Agents have no write tools."""
+"""Agent registry. Each agent declares: the AI task and step it runs as (an administrator chooses
+the model for the task), the read-only context tools it may call, the AI-authority flag that must
+be on, its prompt (versioned in code) and output schema. Agents have no write tools."""
 
 import json
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from pydantic import BaseModel
 
-from app.modules.agents import heuristics
 from app.modules.agents.outputs import (
     AnalysisOutput,
     AnswerCheckOutput,
@@ -32,21 +30,18 @@ class AgentDefinition:
     key: str
     name: str
     description: str
-    task: str
+    task_key: str
+    step: str
     prompt_version: str
     context_tools: tuple[str, ...]
     authority_flag: str | None
     instructions: str
     output_model: type[BaseModel]
-    heuristic: Callable[[dict[str, Any]], dict[str, Any]]
 
     def build_prompt(self, ctx: dict[str, Any]) -> tuple[str, str]:
         system = f"{GUARDRAILS}\n\nRole: {self.name}. {self.instructions}"
         prompt = f"<context>\n{json.dumps(ctx, ensure_ascii=False, default=str)}\n</context>"
         return system, prompt
-
-    def schema(self) -> dict[str, Any]:
-        return self.output_model.model_json_schema()
 
 
 AGENTS: dict[str, AgentDefinition] = {
@@ -58,7 +53,8 @@ AGENTS: dict[str, AgentDefinition] = {
             description="Finds gaps, ambiguities, assumptions, risks and open business decisions, "
             "checks the requirement against the project's other requirements (conflicts, "
             "duplicates, impact, reuse, dependencies) and drafts clarification questions.",
-            task="requirement_analysis",
+            task_key="requirement_analysis",
+            step="requirement_analysis",
             prompt_version="analyst-v6",
             context_tools=(
                 "read_requirement",
@@ -133,14 +129,14 @@ AGENTS: dict[str, AgentDefinition] = {
             "confirm, asking which way it should go (product_owner for business choices, "
             "solution_architect for systems).",
             output_model=AnalysisOutput,
-            heuristic=heuristics.analyse,
         ),
         AgentDefinition(
             key="answer_checker",
             name="Answer Checker",
             description="Compares the confirmed answers and warns about contradictions and "
             "decisions nobody has made yet.",
-            task="answer_check",
+            task_key="quality_checking",
+            step="answer_check",
             prompt_version="answer-check-v2",
             context_tools=(
                 "read_requirement",
@@ -173,15 +169,15 @@ AGENTS: dict[str, AgentDefinition] = {
             "read_answer_warnings already lists, whatever its status. Never choose a side. "
             "Write for a business reader.",
             output_model=AnswerCheckOutput,
-            heuristic=heuristics.check_answers,
         ),
         AgentDefinition(
             key="requirement_engineer",
             name="Requirement Engineer",
             description="Drafts business rules, user stories with acceptance criteria, NFRs, "
             "constraints and edge cases from confirmed inputs.",
-            task="requirement_generation",
-            prompt_version="engineer-v3",
+            task_key="requirement_engineering",
+            step="requirement_generation",
+            prompt_version="engineer-v4",
             context_tools=(
                 "read_requirement",
                 "read_template",
@@ -199,7 +195,9 @@ AGENTS: dict[str, AgentDefinition] = {
             "actions, outcomes or users, not one story for the whole feature).\n"
             "- acceptance_criterion: 2 to 5 per story, with parent_ref set to that story's ref; "
             "cover the main path and the failure, limit and permission paths.\n"
-            "- functional_requirement: what the system must do, one behaviour each.\n"
+            "- functional_requirement: what the system must do, one behaviour each. Every "
+            "user_story needs at least one, with parent_ref set to that story's ref. It states "
+            "the system behaviour behind the story and never just repeats the story.\n"
             "- business_rule: one rule each (a limit, an eligibility rule, a policy).\n"
             "- nfr: one per measurable target (performance, security, availability, usability "
             "including language and accessibility, audit, compliance).\n"
@@ -213,19 +211,21 @@ AGENTS: dict[str, AgentDefinition] = {
             "target is measurable; constraint {category, detail} where category is one of "
             "regulatory, technical, data, business; edge_case {scenario, expected_behaviour}; "
             "business_rule, functional_requirement and assumption {detail}.\n"
+            "An existing user_story that has no acceptance_criterion or functional_requirement "
+            "gets them too: set parent_ref to that story's key.\n"
             "Put the short name in title, never in the body. Keep the numbers, names and formats "
             "from the answers exactly. Cite every source (the question key for an answer, the "
             "decision key, or the requirement key for its description), and lower confidence "
             "when an item is inferred rather than stated.",
             output_model=GenerationOutput,
-            heuristic=heuristics.generate,
         ),
         AgentDefinition(
             key="quality_checker",
             name="Quality Checker",
             description="Scores completeness, clarity, testability, consistency, traceability "
             "and confirmation, and lists issues.",
-            task="quality_check",
+            task_key="quality_checking",
+            step="quality_check",
             prompt_version="quality-v3",
             context_tools=("read_requirement", "read_template", "read_items", "read_trace_links"),
             authority_flag=None,
@@ -244,7 +244,6 @@ AGENTS: dict[str, AgentDefinition] = {
             "(or none when it concerns the whole specification). Write for a business reader: "
             "never mention field names, ids, tools or lists such as parent_key or trace links.",
             output_model=QualityOutput,
-            heuristic=heuristics.quality,
         ),
     )
 }

@@ -2,10 +2,11 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from app.modules.audit.models import AuditEvent
+from app.modules.policies.models import Template
 from tests.factories import as_user, make_team
 
 pytestmark = pytest.mark.db
@@ -16,7 +17,7 @@ def team(db_session: Session) -> dict[str, Any]:
     return make_team(db_session)
 
 
-def test_six_templates_are_seeded(db_client: TestClient, team: Any) -> None:
+def test_templates_are_listed(db_client: TestClient, team: Any) -> None:
     r = db_client.get("/api/v1/templates", headers=as_user("dev@example.test"))
     assert r.status_code == 200
     codes = {t["code"] for t in r.json()}
@@ -24,14 +25,41 @@ def test_six_templates_are_seeded(db_client: TestClient, team: Any) -> None:
         "payment_workflow",
         "new_feature",
         "api_integration",
-        "regulatory_change",
         "ui_enhancement",
         "bug_fix",
     } <= codes
+    assert "regulatory_change" not in codes
     payment = next(t for t in r.json() if t["code"] == "payment_workflow")
     assert set(payment["approval_roles"]) == {"product_owner", "compliance_officer", "security"}
     assert payment["ai_authority"]["auto_stage_transition"] is False
     assert payment["ai_authority"]["auto_assign_reviewers"] is False
+
+
+def test_retired_templates_are_kept_but_not_active(db_engine: Engine) -> None:
+    """As migrated, before the test session switches one on again."""
+    with db_engine.connect() as connection:
+        rows = connection.execute(select(Template.code, Template.is_active)).all()
+    assert {"payment_workflow", "regulatory_change"} <= {code for code, _ in rows}
+    assert {code for code, active in rows if active} == {
+        "new_feature",
+        "api_integration",
+        "ui_enhancement",
+        "bug_fix",
+    }
+
+
+def test_a_retired_type_is_refused_for_a_new_requirement(db_client: TestClient, team: Any) -> None:
+    r = db_client.post(
+        f"/api/v1/projects/{team['project']}/requirements",
+        headers=as_user("ba@example.test"),
+        json={
+            "title": "New reporting rule",
+            "description": "Report large transfers to the regulator every month.",
+            "requirement_type": "regulatory_change",
+        },
+    )
+    assert r.status_code == 422
+    assert "No active template" in r.text
 
 
 def _template_body(**overrides: Any) -> dict[str, Any]:

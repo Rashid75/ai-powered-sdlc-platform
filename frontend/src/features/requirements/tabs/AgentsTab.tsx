@@ -158,7 +158,7 @@ export function AgentsTab({ req, onChanged, can }: TabProps) {
                         <Typography variant="body2" sx={{ fontWeight: 600 }}>{humanize(r.agent_key)}</Typography>
                         {r.provider_kind && (
                           <Typography variant="body2" sx={muted}>
-                            {r.provider_kind === 'local_heuristic' ? 'Local rules engine' : r.model_id ?? humanize(r.provider_kind)}
+                            {r.model_id ?? humanize(r.provider_kind)}
                           </Typography>
                         )}
                       </TableCell>

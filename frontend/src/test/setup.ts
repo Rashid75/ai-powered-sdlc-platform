@@ -21,6 +21,11 @@ vi.mock('../shared/api/endpoints', async (importOriginal) => {
       projectDocuments: vi.fn(() => Promise.resolve([])),
       repositories: vi.fn(() => Promise.resolve([])),
       githubInstallations: vi.fn(() => Promise.resolve([])),
+      // The menu counts the signed-in person's tasks on every screen.
+      tasks: vi.fn(() => Promise.resolve({ total: 0, items: [] })),
+      // Generate uses the questions to say why a part is empty.
+      templates: vi.fn(() => Promise.resolve([])),
+      questions: vi.fn(() => Promise.resolve([])),
       deletedRequirements: vi.fn(() => Promise.resolve([])),
     },
   };

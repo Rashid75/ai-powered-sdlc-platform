@@ -1,8 +1,25 @@
-"""Deterministic, offline agent logic (provider ``local_heuristic``). Used by default so the
-platform works with no external AI, and as a predictable baseline for evaluations."""
+"""A stand-in for the AI model in tests: no network, and the same answer every time.
 
+``install`` gives every AI task a model on a synthetic provider and answers its calls here, from
+the prompt alone, like a real model would. It checks what the platform does with an answer; it
+says nothing about the quality of real models. Test-only: the platform has no such engine.
+"""
+
+import json
 import re
+from collections.abc import Callable
 from typing import Any
+from uuid import UUID
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.modules.ai_providers import service
+from app.modules.ai_providers.adapters import CallSpec, Reply
+from app.modules.ai_providers.models import AIModel, Provider, TaskRoute
+from app.modules.ai_providers.tasks import TASKS
+from app.modules.documents.extract import Block
 
 AMBIGUOUS = {
     "fast": "Define a measurable response time (e.g. p95 < 2 s).",
@@ -512,7 +529,7 @@ def generate(ctx: dict[str, Any]) -> dict[str, Any]:
                     "title": s[:300],
                     "body": {},
                     "section": None,
-                    "parent_ref": None,
+                    "parent_ref": "us1" if req["title"].lower() not in existing_titles else None,
                     "confidence": 0.5,
                     "sources": src_desc,
                 }
@@ -783,3 +800,133 @@ def quality(ctx: dict[str, Any]) -> dict[str, Any]:
         "dimensions": [{"name": k, "score": v, "comment": comments[k]} for k, v in dims.items()],
         "issues": issues[:60],
     }
+
+
+# ---------------------------------------------------------------- stakeholder answers
+
+
+def assist(prompt: str) -> dict[str, Any]:
+    notes = prompt.split("The person's notes: ", 1)[1].rsplit("\n</context>", 1)[0]
+    if notes != "(none)":
+        return {"answer": notes, "needs_your_input": []}
+    # Leaves the listing of the gap out, as models sometimes do.
+    return {"answer": "[confirm: your answer]", "needs_your_input": []}
+
+
+def final_answer(prompt: str) -> dict[str, Any]:
+    given = re.findall(r"^Answer \d+ by [^:]*: (.*)$", prompt, flags=re.M)
+    return {"final_answer": "\n\n".join(given), "open_points": [], "contradictions": []}
+
+
+# ---------------------------------------------------------------- document extraction
+
+
+def extraction(prompt: str) -> dict[str, Any]:
+    found = []
+    for line in prompt.splitlines():
+        m = re.match(r"\[p([^\]]*)\]\[([^\]]*)\] (.*)", line)
+        if m:
+            page, section, text = m.groups()
+            found.append(
+                Block(text, None if page == "-" else int(page), None if section == "-" else section)
+            )
+    return {"statements": statements(found)}
+
+
+def classify(text: str) -> tuple[str, float]:
+    low = text.lower()
+    if re.search(r"\bas an? .+\bi (want|need)\b", low):
+        return "user_story", 0.85
+    if re.search(r"\bgiven\b.+\bwhen\b.+\bthen\b", low):
+        return "acceptance_criterion", 0.8
+    if re.search(r"\b(assum|presum)", low):
+        return "assumption", 0.75
+    if re.search(
+        r"(\d+\s*(ms|seconds?|minutes?|%|tps|rps)|uptime|availability|latency|encrypt)", low
+    ):
+        return "nfr", 0.7
+    if re.search(r"\b(regulat|law|circular|pdpl|sama|cbuae|cbb)\b", low):
+        return "constraint", 0.65
+    if re.search(r"\b(must|shall|cannot|must not|only|never|required)\b", low):
+        return "business_rule", 0.7
+    if re.search(r"\b(should|will|can|allow|enable|support)\b", low):
+        return "functional_requirement", 0.55
+    return "functional_requirement", 0.3
+
+
+def statements(found: list[Block]) -> list[dict[str, object]]:
+    out = []
+    for b in found:
+        for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z])", b.text):
+            sentence = sentence.strip()
+            if len(sentence) < 15:
+                continue
+            kind, confidence = classify(sentence)
+            out.append(
+                {
+                    "text": sentence[:2000],
+                    "page": b.page,
+                    "section": b.section,
+                    "suggested_type": kind,
+                    "confidence": confidence,
+                }
+            )
+            if len(out) >= 400:
+                return out
+    return out
+
+
+# ---------------------------------------------------------------- the provider
+
+MODEL_ID = "fake-model"
+SYSTEM = UUID(int=0)
+
+
+def _context(prompt: str) -> Any:
+    return json.loads(prompt.removeprefix("<context>\n").removesuffix("\n</context>"))
+
+
+# Which answer, by the name of the output the caller asked for.
+ANSWERS: dict[str, Callable[[str], dict[str, Any]]] = {
+    "AnalysisOutput": lambda p: analyse(_context(p)),
+    "AnswerCheckOutput": lambda p: check_answers(_context(p)),
+    "GenerationOutput": lambda p: generate(_context(p)),
+    "QualityOutput": lambda p: quality(_context(p)),
+    "ExtractionOutput": extraction,
+    "AnswerAssistAI": assist,
+    "FinalAnswerAI": final_answer,
+}
+
+
+def call_model(spec: CallSpec, *, system: str, prompt: str, schema: dict[str, Any]) -> Reply:
+    return ANSWERS[schema["title"]](prompt), 100, 20
+
+
+def install(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APP_SECRET_AI_FAKE", "synthetic-test-key")
+    monkeypatch.setenv("APP_SECRET_HOSTS_AI_FAKE", "ai.example.test")
+    monkeypatch.setattr(service, "call_model", call_model)
+    by = {"created_by": SYSTEM, "updated_by": SYSTEM}
+    provider = Provider(
+        name="Fake AI (test)",
+        kind="openai_compatible",
+        base_url="https://ai.example.test/v1",
+        secret_ref="AI_FAKE",  # noqa: S106 - a name, not a value
+        data_residency="Nowhere",
+        max_classification="restricted",
+        is_enabled=True,
+        **by,
+    )
+    session.add(provider)
+    session.flush()
+    model = AIModel(
+        provider_id=provider.id, model_id=MODEL_ID, display_name="Fake model", is_enabled=True, **by
+    )
+    session.add(model)
+    session.flush()
+    session.add_all(TaskRoute(task=key, model_pk=model.id, retry_count=0, **by) for key in TASKS)
+    session.flush()
+
+
+def route(session: Session, task: str) -> TaskRoute:
+    return session.scalars(select(TaskRoute).where(TaskRoute.task == task)).one()

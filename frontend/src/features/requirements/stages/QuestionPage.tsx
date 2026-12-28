@@ -22,6 +22,8 @@ import { ActionError, Empty, Section, StatusChip } from '../../../shared/ui/comm
 import { humanize } from '../../../shared/ui/format';
 import { useAction } from '../../../shared/ui/useAction';
 import { useSession } from '../../session/useSession';
+import { looksLikePlaceholder } from '../answerRules';
+import { usePlaceholderWarning } from '../PlaceholderWarning';
 import type { TabProps } from '../shared';
 import { ComingLater, Facts } from './parts';
 
@@ -36,6 +38,7 @@ function AnswerForm({ q, reqId, onDone, final = false }: { q: Question; reqId: s
   const [assist, setAssist] = useState<AnswerAssist | null>(null);
   const [helping, setHelping] = useState(false);
   const action = useAction();
+  const warning = usePlaceholderWarning(final ? 'Save anyway' : 'Submit anyway');
   const options = q.options ?? [];
   const gaps = body.match(GAP) ?? [];
   // What the person typed so far is their notes; the AI drafts from those and the requirement.
@@ -79,12 +82,17 @@ function AnswerForm({ q, reqId, onDone, final = false }: { q: Question; reqId: s
         </Button>
         <ComingLater label="Attach evidence" />
         <Button variant="contained" sx={{ ml: 'auto' }} disabled={action.busy || body.trim().length === 0 || gaps.length > 0}
-          onClick={() => void action.run(
-            () => (final ? endpoints.answerAsFinal : endpoints.answer)(reqId, q.id, body.trim(), option, assist !== null),
-            () => { setBody(''); setOption(''); setAssist(null); onDone(); })}>
+          onClick={() => {
+            const submit = () => void action.run(
+              () => (final ? endpoints.answerAsFinal : endpoints.answer)(reqId, q.id, body.trim(), option, assist !== null),
+              () => { setBody(''); setOption(''); setAssist(null); onDone(); });
+            // A chosen option already answers the question, whatever the details say.
+            if (option) submit(); else warning.guard(body, submit);
+          }}>
           {final ? 'Save as final answer' : 'Submit answer'}
         </Button>
       </Stack>
+      {warning.dialog}
       {final && (
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
           You own this requirement, so no one else reviews your answer: it is confirmed when you save it. You can reopen it later.
@@ -246,6 +254,7 @@ function FinalAnswer({ q, req, isConfirmer, refresh }: { q: Question; req: TabPr
   );
   // While the owner writes the reason, the form takes the place of the action buttons.
   const [reopening, setReopening] = useState(false);
+  const warning = usePlaceholderWarning('Confirm anyway');
   const reopen = <Button disabled={action.busy} onClick={() => setReopening(true)}>Reopen for {assignee}</Button>;
   const reopenForm = <ReopenForm q={q} reqId={req.id} refresh={refresh} onCancel={() => setReopening(false)} />;
   if (q.final_draft == null) {
@@ -310,12 +319,13 @@ function FinalAnswer({ q, req, isConfirmer, refresh }: { q: Question; req: TabPr
         {isConfirmer && reopen}
         {isConfirmer && (
           <Button variant="contained" sx={{ ml: 'auto' }} disabled={action.busy || !text.trim()}
-            onClick={() => void action.run(() => endpoints.confirmQuestion(req.id, q.id, text.trim()), refresh)}>
+            onClick={() => warning.guard(text, () => void action.run(() => endpoints.confirmQuestion(req.id, q.id, text.trim()), refresh))}>
             Confirm question
           </Button>
         )}
       </Stack>
       )}
+      {warning.dialog}
     </Section>
   );
 }
@@ -443,6 +453,12 @@ export function QuestionPage({ question: q, req, can, refresh }: { question: Que
                   {q.final_answer_ai_drafted && <Chip size="small" color="secondary" variant="outlined" label="Drafted by AI, confirmed by a person" />}
                 </Stack>
                 <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>{q.final_answer ?? '—'}</Typography>
+                {looksLikePlaceholder(q.final_answer ?? '') && (
+                  <Alert severity="warning" sx={{ mt: 1.5 }}>
+                    This looks like test or random text, so the specification will have gaps.
+                    {isConfirmer ? ' Reopen the question to get a real answer.' : ` ${confirmerName} can reopen the question.`}
+                  </Alert>
+                )}
                 {isConfirmer && <ReopenButton q={q} reqId={req.id} label="Reopen question" refresh={refresh} />}
                 <ActionError error={action.error} />
               </Section>
