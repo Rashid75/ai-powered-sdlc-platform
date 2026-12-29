@@ -208,7 +208,9 @@ def my_tasks(actor: CurrentActor, session: DbSession) -> Tasks:
                     requirement_key=req.key,
                     requirement_title=req.title,
                     title=f"{req.key}: changes requested by a reviewer",
-                    link=f"/requirements/{req.id}?tab=approval",
+                    # The checklist is on Generate; elsewhere open the current stage.
+                    link=f"/requirements/{req.id}"
+                    + ("?tab=generate" if req.stage == "generation" else ""),
                 )
             )
         drafts = stakeholders.drafts_for_requirement(session, req.id)

@@ -398,6 +398,13 @@ def test_requested_changes_become_a_checklist(db_client: TestClient, ready_req: 
         url.format(first), headers=as_user("dev@example.test"), json={"resolution": "Did it"}
     )
     assert other.status_code == 403
+    # A product owner may edit the requirement, but only its owner marks the changes done.
+    reviewer = db_client.post(url.format(first), headers=PO, json={"resolution": "Did it"})
+    assert reviewer.status_code == 403
+    assert "owner" in reviewer.json()["error"]["message"]
+    tasks = db_client.get("/api/v1/me/tasks", headers=BA).json()["items"]
+    fix = next(t for t in tasks if t["kind"] == "fix_changes")
+    assert fix["link"].endswith("?tab=generate")
     done = db_client.post(url.format(first), headers=BA, json={"resolution": "Added BR-09"})
     assert done.status_code == 200
     body = done.json()

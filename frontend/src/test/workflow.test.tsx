@@ -93,6 +93,7 @@ describe('Requirement workflow screens', () => {
   it('lists requested changes on Generate and ticks one off with what changed', async () => {
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
     vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'changes_requested', is_locked: false });
+    vi.mocked(endpoints.me).mockResolvedValue({ ...ME, user: { ...ME.user, id: 'u-ba', display_name: 'Bilal Analyst' } });
     vi.spyOn(endpoints, 'items').mockResolvedValue([]);
     vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
     vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
@@ -116,6 +117,25 @@ describe('Requirement workflow screens', () => {
     await user.click(done);
     expect(resolve).toHaveBeenCalledWith('r1', 'c1', true, 'Renamed it');
   });
+
+  it('does not let the reviewer who asked for a change mark it as done', async () => {
+    window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
+    vi.spyOn(endpoints, 'requirement').mockResolvedValue({ ...REQ, stage: 'generation', status: 'changes_requested', is_locked: false });
+    vi.spyOn(endpoints, 'items').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'quality').mockResolvedValue([]);
+    vi.spyOn(endpoints, 'agentRuns').mockResolvedValue([]);
+    vi.mocked(endpoints.projectPermissions).mockResolvedValue(['requirement.edit']);
+    vi.spyOn(endpoints, 'changeRequests').mockResolvedValue([{
+      id: 'c1', review_id: 'rv1', version_label: '0.2', stage: 'review', text: 'Rename US-002',
+      status: 'open', resolution: null, resolved_by_name: null, resolved_at: null,
+      requested_by_name: 'Omar Owner', created_at: '2026-12-01T10:00:00Z',
+    }]);
+    renderApp('/requirements/r1?tab=generate');
+
+    expect(await screen.findByText('Only Bilal Analyst, who owns this requirement, can mark these as done.')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Done: Rename US-002' })).toBeDisabled();
+  });
+
   it('guides the confirmer on Generate: progress, who confirms, and one list to confirm', async () => {
     window.sessionStorage.setItem('ai-sdlc.dev-user', 'po@example.test');
     const item = (id: string, key: string, type: string, extra: Partial<Item> = {}): Item => ({

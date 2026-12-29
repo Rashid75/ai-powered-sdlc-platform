@@ -293,3 +293,16 @@ approver used to fail only at "Send for review". Now:
   notifies the new owner.
 - Sign-off is requested only from people who hold the role in the project. If the owner is the only
   one assigned, the project's other holders are asked.
+
+## Who works on requested changes (added 2026-12-29)
+
+- Each line of a "Request changes" comment is a checklist item assigned to the **requirement's owner**:
+  they are notified, get a task in My tasks that opens the checklist, and are the only one who can
+  mark it done or open it again (403 for anyone else, project managers and product owners included).
+  If the owner is away, change the owner first.
+- **Request changes** means the text needs correcting: back to Generate, with the checklist.
+  **Report missing requirement** means something was never decided: one question goes to a chosen
+  person and the requirement returns to Elicitation. The review screen says this under the buttons.
+
+Risk & Controls: this tightens separation of duties, because a reviewer can no longer close their own
+finding. No new data is stored. Residual risk: Low.

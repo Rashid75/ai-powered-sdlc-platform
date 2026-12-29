@@ -50,8 +50,8 @@ function SendBack({ review, req, members, onDone }: { review: Review; req: TabPr
         <DialogContent>
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Typography variant="body2" color="text.secondary">
-              Use this when the answer needs a stakeholder decision. The requirement returns to discovery for this topic
-              only; reviews already given stay on record.
+              Use this when the answer needs a stakeholder decision: one question goes to the person you choose, and the
+              requirement returns to Elicitation. If the text only needs correcting, use Request changes instead.
             </Typography>
             <TextField select label="Issue type" value={f.issue_type} onChange={(e) => setF({ ...f, issue_type: e.target.value })}>
               {ISSUE_TYPES.map(([k, l]) => <MenuItem key={k} value={k}>{l}</MenuItem>)}
@@ -108,7 +108,7 @@ function MyReview({ mine, req, members, onDone }: { mine: [Review, ...Review[]];
         ))}
       </Stack>
       <TextField fullWidth size="small" multiline minRows={4} maxRows={12} label="Comment (required to request changes)" value={comment}
-        helperText="Put each change on its own line: each becomes a checklist item for the editor."
+        helperText="Put each change on its own line: each becomes a checklist item for the requirement's owner."
         onChange={(e) => setComment(e.target.value)} sx={{ my: 1 }} />
       <ActionError error={action.error} />
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }}>
@@ -118,6 +118,10 @@ function MyReview({ mine, req, members, onDone }: { mine: [Review, ...Review[]];
         <Button variant="outlined" disabled={action.busy || !comment.trim()} onClick={() => decide('changes_requested')}>Request changes</Button>
         <SendBack review={review} req={req} members={members} onDone={onDone} />
       </Stack>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+        <strong>Request changes</strong>: what is written needs correcting; the owner fixes it.{' '}
+        <strong>Report missing requirement</strong>: something was never decided; a person is asked first.
+      </Typography>
       {ticked.length < items.length && (
         <Typography variant="caption" color="text.secondary">Tick every checklist item to approve.</Typography>
       )}

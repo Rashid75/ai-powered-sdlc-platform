@@ -769,7 +769,11 @@ function Screen({ items, reports, conf, questions, refresh, checking: running = 
   return (
     <Stack spacing={2}>
       {req.status === 'changes_requested' && (
-        <Alert severity="warning">A reviewer requested changes. Update the items, re-run the check and send for review again.</Alert>
+        <Alert severity="warning">
+          {me?.user.id === req.owner_id
+            ? 'A reviewer requested changes. Update the items, re-run the check and send for review again.'
+            : `A reviewer requested changes. ${req.owner_name ?? 'The owner'} updates the items and sends it for review again.`}
+        </Alert>
       )}
       {conf && <NextStep ctx={ctx} conf={conf} latest={latest} onConfirm={() => setConfirming(true)} />}
       <ConfirmDialog open={confirming} onClose={() => setConfirming(false)} ctx={ctx} />

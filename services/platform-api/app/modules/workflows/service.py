@@ -738,7 +738,8 @@ def resolve_change(
     done: bool,
     resolution: str | None,
 ) -> ChangeRequest:
-    """Tick a requested change off (with what was changed) or open it again."""
+    """The requirement's owner ticks a requested change off (with what was changed) or opens it
+    again. Nobody else may, so whoever asked for a change never declares it done themselves."""
     req = requirements.get_requirement(session, actor, requirement_id)
     identity.require(session, actor, Permission.REQUIREMENT_EDIT, req.project_id)
     requirements.ensure_editable(session, req.id)
@@ -747,6 +748,8 @@ def resolve_change(
         raise BusinessRuleError(
             "Requested changes can only be ticked off while the requirement is being reworked"
         )
+    if req.owner_id != actor.id:
+        raise ForbiddenError("Only the requirement's owner can mark requested changes as done")
     change = session.get(ChangeRequest, change_id)
     if change is None or change.requirement_id != req.id:
         raise NotFoundError("Requested change not found")

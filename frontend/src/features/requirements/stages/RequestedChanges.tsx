@@ -12,6 +12,7 @@ import type { ChangeRequest } from '../../../shared/api/types';
 import { useApi } from '../../../shared/api/useApi';
 import { ActionError, Section } from '../../../shared/ui/common';
 import { useAction } from '../../../shared/ui/useAction';
+import { useSession } from '../../session/useSession';
 import type { TabProps } from '../shared';
 
 const WHERE: Record<string, string> = { review: 'review', signoff: 'sign-off' };
@@ -65,26 +66,32 @@ function Row({ change, reqId, editable, onDone }: {
   );
 }
 
-/** Each line of a reviewer's or approver's "Request changes" comment, as a checklist the editor
- * ticks off (saying what changed) before sending for review again. */
+/** Each line of a reviewer's or approver's "Request changes" comment, as a checklist the
+ * requirement's owner ticks off (saying what changed) before it is sent for review again. */
 export function RequestedChanges({ req, can, refreshKey, onChanged }: Pick<TabProps, 'req' | 'can'> & {
   refreshKey?: unknown; onChanged?: () => void;
 }) {
+  const { me } = useSession();
   const [tick, setTick] = useState(0);
   const state = useApi(() => endpoints.changeRequests(req.id), `${req.id}|${tick}|${String(refreshKey)}`);
   const list = state.data ?? [];
   if (list.length === 0) return null;
   const open = list.filter((c) => c.status === 'open');
   // Only while reworking: from Validate on, the checklist is the record the reviewers checked.
-  const editable = can('requirement.edit') && !req.is_locked && !['validation', 'approval', 'handoff'].includes(req.stage)
+  const reworking = !req.is_locked && !['validation', 'approval', 'handoff'].includes(req.stage)
     && !['in_review', 'approved', 'rejected'].includes(req.status);
+  const isOwner = me?.user.id === req.owner_id;
+  const editable = reworking && isOwner && can('requirement.edit');
+  const owner = req.owner_name ?? 'the requirement owner';
   // Newest round first: the open ones lead, then what was done before.
   const ordered = [...open, ...list.filter((c) => c.status === 'done').reverse()];
   return (
     <Section title={`Requested changes · ${list.length - open.length} of ${list.length} done`}
-      subtitle={open.length ? 'Tick each one off and say what you changed. Send for review unlocks when all are done.' : 'All requested changes are addressed.'}>
-      {open.length > 0 && !editable && !['validation', 'approval', 'handoff'].includes(req.stage) && (
-        <Alert severity="info" sx={{ mb: 1 }}>The requirement editors are working on these.</Alert>
+      subtitle={open.length ? (isOwner
+        ? 'Assigned to you. Tick each one off and say what you changed. Send for review unlocks when all are done.'
+        : `Assigned to ${owner}. Send for review unlocks when all are done.`) : 'All requested changes are addressed.'}>
+      {open.length > 0 && reworking && !isOwner && (
+        <Alert severity="info" sx={{ mb: 1 }}>Only {owner}, who owns this requirement, can mark these as done.</Alert>
       )}
       {ordered.map((c) => (
         <Row key={c.id} change={c} reqId={req.id} editable={editable} onDone={() => { setTick((t) => t + 1); onChanged?.(); }} />
